@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createPostedEntry,
   hasTenantAccess,
@@ -87,4 +90,31 @@ test("rejects dates outside an open fiscal period without creating a voucher", (
     grossAmount: "10.00",
   }), /keine offene Buchungsperiode/);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM vouchers").get().count, 0);
+});
+
+test("migrates existing local tenant feedback into feedback_items", (context) => {
+  const directory = mkdtempSync(join(tmpdir(), "betterbmd-feedback-"));
+  const databasePath = join(directory, "betterbmd.sqlite");
+  let db = openDatabase(databasePath, "local@example.test");
+  context.after(() => {
+    db?.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  db.exec(`
+    CREATE TABLE tenant_feedback (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  db.prepare("INSERT INTO tenant_feedback (id, tenant_id, user_id, message) VALUES (?, ?, ?, ?)")
+    .run("legacy-feedback", "tenant-muster", "local-user", "Vorhandenes Feedback");
+  db.close();
+  db = openDatabase(databasePath, "local@example.test");
+
+  assert.equal(db.prepare("SELECT message FROM feedback_items WHERE id = ?").get("legacy-feedback").message,
+    "Vorhandenes Feedback");
+  assert.equal(Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tenant_feedback'").get()), false);
 });

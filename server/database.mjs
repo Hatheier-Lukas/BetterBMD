@@ -23,6 +23,14 @@ export function openDatabase(path, email) {
   ensureColumn(db, "journal_entries", "payment_method_id", "TEXT");
   ensureColumn(db, "journal_entries", "booking_symbol", "TEXT NOT NULL DEFAULT ''");
   db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf8"));
+  const legacyFeedback = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tenant_feedback'").get();
+  if (legacyFeedback) {
+    db.exec(`
+      INSERT OR IGNORE INTO feedback_items (id, tenant_id, user_id, message, created_at)
+      SELECT id, tenant_id, user_id, message, created_at FROM tenant_feedback;
+      DROP TABLE tenant_feedback;
+    `);
+  }
   seedDatabase(db, email);
   return db;
 }
@@ -188,19 +196,19 @@ export function hasOpenFiscalPeriod(db, tenantId, date) {
   `).get(tenantId, date, date));
 }
 
-export function saveTenantFeedback(db, tenantId, userId, rawMessage) {
+export function saveFeedbackItem(db, tenantId, userId, rawMessage) {
   if (!hasTenantAccess(db, userId, tenantId)) {
     throw new LedgerError("Mandant nicht gefunden.");
   }
   const message = String(rawMessage ?? "").trim();
   if (!message || message.length > 2000) throw new LedgerError("Feedback muss zwischen 1 und 2.000 Zeichen lang sein.");
   const id = randomUUID();
-  db.prepare("INSERT INTO tenant_feedback (id, tenant_id, user_id, message) VALUES (?, ?, ?, ?)")
+  db.prepare("INSERT INTO feedback_items (id, tenant_id, user_id, message) VALUES (?, ?, ?, ?)")
     .run(id, tenantId, userId, message);
   return { id, message };
 }
 
-export function listTenantFeedback(db, tenantId, userId) {
+export function listFeedbackItems(db, tenantId, userId) {
   const membership = db.prepare(`
     SELECT role FROM tenant_memberships WHERE tenant_id = ? AND user_id = ?
   `).get(tenantId, userId);
@@ -209,7 +217,7 @@ export function listTenantFeedback(db, tenantId, userId) {
   }
   return db.prepare(`
     SELECT f.id, f.message, f.created_at AS createdAt
-    FROM tenant_feedback f
+    FROM feedback_items f
     WHERE f.tenant_id = ?
     ORDER BY f.created_at DESC, f.id DESC
   `).all(tenantId);

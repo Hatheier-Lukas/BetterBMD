@@ -14,13 +14,13 @@ import {
   listJournalEntries,
   listPaymentMethods,
   listTaxCodes,
-  listTenantFeedback,
+  listFeedbackItems,
   listTenants,
-  saveTenantFeedback,
+  saveFeedbackItem,
   savePaymentMethod,
 } from "./database.mjs";
 import { LedgerError } from "../public/src/ledger.js";
-import { AssistantError, generateGeminiResponse, processBookingPrompt } from "./assistant.mjs";
+import { AssistantError, generateGeminiResponse, processAssistantMessage } from "./assistant.mjs";
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -201,7 +201,7 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret,
           json(response, 404, { error: "Mandant nicht gefunden." });
           return;
         }
-        if (request.method === "POST" && url.pathname === "/api/assistant") {
+        if (request.method === "POST" && ["/api/ai/assistant", "/api/assistant"].includes(url.pathname)) {
           requireSameOrigin(request);
           const body = await parseJson(request);
           const context = {
@@ -209,25 +209,26 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret,
             taxCodes: listTaxCodes(db, tenantId),
             paymentMethods: listPaymentMethods(db, tenantId),
           };
-          const result = await processBookingPrompt({
+          const result = await processAssistantMessage({
             prompt: body.prompt,
             context,
             generate: assistantGenerate,
             hasOpenPeriod: (date) => hasOpenFiscalPeriod(db, tenantId, date),
             post: (entry) => createPostedEntry(db, tenantId, user.id, entry),
+            saveFeedback: (message) => saveFeedbackItem(db, tenantId, user.id, message),
           });
           json(response, 200, result);
           return;
         }
-        if (request.method === "POST" && url.pathname === "/api/assistant/feedback") {
+        if (request.method === "POST" && ["/api/feedback", "/api/assistant/feedback"].includes(url.pathname)) {
           requireSameOrigin(request);
           const body = await parseJson(request);
-          const feedback = saveTenantFeedback(db, tenantId, user.id, body.message);
+          const feedback = saveFeedbackItem(db, tenantId, user.id, body.message);
           json(response, 201, { feedback });
           return;
         }
-        if (request.method === "GET" && url.pathname === "/api/assistant/feedback") {
-          json(response, 200, { feedback: listTenantFeedback(db, tenantId, user.id) });
+        if (request.method === "GET" && ["/api/feedback", "/api/assistant/feedback"].includes(url.pathname)) {
+          json(response, 200, { feedback: listFeedbackItems(db, tenantId, user.id) });
           return;
         }
         if (request.method === "GET" && url.pathname === "/api/accounts") {

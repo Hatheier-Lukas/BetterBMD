@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AssistantError,
+  fallbackAssistantResponse,
   generateGeminiResponse,
+  processAssistantMessage,
   processBookingPrompt,
 } from "../server/assistant.mjs";
 import { sampleAccounts, samplePaymentMethods, sampleTaxCodes } from "../public/src/ledger.js";
@@ -20,6 +22,7 @@ const context = {
   })),
 };
 const ready = {
+  intent: "booking",
   status: "ready",
   message: "Vorschlag geprüft.",
   missingFields: [],
@@ -111,15 +114,85 @@ test("does not include the server credential in the Gemini request or result", a
   process.env.GEMINI_API_KEY = marker;
   let request;
   const client = {
-    interactions: {
-      create: async (value) => {
+    models: {
+      generateContent: async (value) => {
         request = value;
-        return { output_text: JSON.stringify(ready) };
+        return { text: JSON.stringify(ready) };
       },
     },
   };
   const result = await generateGeminiResponse({ prompt, context, client });
   assert.equal(JSON.stringify(request).includes(marker), false);
   assert.equal(JSON.stringify(result).includes(marker), false);
-  assert.equal(request.store, false);
+  assert.equal(request.model, "gemini-2.5-flash");
+  assert.equal(request.config.responseMimeType, "application/json");
+});
+
+test("uses deterministic tenant-data fallback when Gemini is unavailable", async () => {
+  const fallbackPrompt = `Büromaterial, Konto 5000, 12,50 EUR, 20 % USt, Bank, 11.02.${year}`;
+  const extracted = fallbackAssistantResponse(fallbackPrompt, context);
+  assert.equal(extracted.intent, "booking");
+  assert.equal(extracted.status, "ready");
+  assert.equal(extracted.booking.accountId, "5000");
+  assert.equal(extracted.booking.counterpartyAccountId, "2800");
+
+  let posted = false;
+  const result = await processAssistantMessage({
+    prompt: fallbackPrompt,
+    context,
+    generate: async () => { throw new Error("mocked Gemini outage"); },
+    hasOpenPeriod: async () => true,
+    post: async () => {
+      posted = true;
+      return { voucherNumber: "2026-000001" };
+    },
+    saveFeedback: async () => assert.fail("booking fallback must not save feedback"),
+  });
+  assert.equal(result.status, "posted");
+  assert.equal(posted, true);
+});
+
+test("fallback asks instead of posting when any mandatory detail is unresolved", async () => {
+  const incompletePrompt = `Büromaterial, Konto 5000, 12,50 EUR, 11.02.${year}`;
+  let posted = false;
+  const result = await processAssistantMessage({
+    prompt: incompletePrompt,
+    context,
+    generate: async () => { throw new Error("mocked Gemini outage"); },
+    hasOpenPeriod: async () => true,
+    post: async () => {
+      posted = true;
+      return {};
+    },
+    saveFeedback: async () => assert.fail("booking fallback must not save feedback"),
+  });
+  assert.equal(result.status, "draft");
+  assert.equal(result.draft.taxCodeId, "");
+  assert.equal(result.draft.paymentMethodId, "");
+  assert.equal(posted, false);
+});
+
+test("routes feedback intent to tenant-scoped feedback storage, never the ledger", async () => {
+  const suggestion = "Die Kontensuche sollte schneller sein.";
+  assert.equal(fallbackAssistantResponse(suggestion, context).intent, "feedback");
+  let stored = "";
+  let posted = false;
+  const result = await processAssistantMessage({
+    prompt: suggestion,
+    context,
+    generate: async () => { throw new Error("mocked Gemini outage"); },
+    hasOpenPeriod: async () => true,
+    post: async () => {
+      posted = true;
+      return {};
+    },
+    saveFeedback: async (message) => {
+      stored = message;
+      return { id: "feedback-test-id", message };
+    },
+  });
+  assert.equal(result.intent, "feedback");
+  assert.equal(result.status, "feedback_saved");
+  assert.equal(stored, suggestion);
+  assert.equal(posted, false);
 });

@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   FOREIGN KEY (user_id) REFERENCES app_users(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS tenant_feedback (
+CREATE TABLE IF NOT EXISTS feedback_items (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
@@ -152,8 +152,8 @@ CREATE INDEX IF NOT EXISTS journal_entries_tenant_period_date
 CREATE INDEX IF NOT EXISTS vouchers_tenant_date
   ON vouchers(tenant_id, booking_date DESC);
 CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
-CREATE INDEX IF NOT EXISTS tenant_feedback_tenant_created
-  ON tenant_feedback(tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS feedback_items_tenant_created
+  ON feedback_items(tenant_id, created_at DESC);
 
 CREATE TRIGGER IF NOT EXISTS vouchers_no_update
 BEFORE UPDATE ON vouchers BEGIN

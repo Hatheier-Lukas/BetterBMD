@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-or
 import type { NodePgTransaction } from "drizzle-orm/node-postgres";
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
-import { AssistantError, generateGeminiResponse, processBookingPrompt } from "@/server/assistant.mjs";
+import { AssistantError, generateGeminiResponse, processAssistantMessage } from "@/server/assistant.mjs";
 import {
   LedgerError,
   createAccount,
@@ -25,7 +25,7 @@ import {
   journalLines,
   paymentMethods,
   taxCodes,
-  tenantFeedback,
+  feedbackItems,
   tenantMemberships,
   tenants,
   voucherSequences,
@@ -461,11 +461,11 @@ export async function handleCloudApi(request: NextRequest, resource: string[]) {
       return json(201, { tenant });
     }
     const tenantId = tenantIdFrom(request);
-    if (path === "assistant" && request.method === "POST") {
+    if (["assistant", "ai/assistant"].includes(path) && request.method === "POST") {
       sameOrigin(request);
       const body = await readJson(request);
       const context = await assistantContext(user.id, tenantId);
-      const result = await processBookingPrompt({
+      const result = await processAssistantMessage({
         prompt: body.prompt,
         context,
         generate: generateGeminiResponse,
@@ -479,23 +479,32 @@ export async function handleCloudApi(request: NextRequest, resource: string[]) {
           return periods.length > 0;
         }),
         post: (entry: Record<string, unknown>) => createEntry(user.id, tenantId, entry),
+        saveFeedback: async (message: string) => {
+          const feedback = { id: randomUUID(), message };
+          await withTenantContext(user.id, tenantId, async (tx) => tx.insert(feedbackItems).values({
+            ...feedback,
+            tenantId,
+            userId: user.id,
+          }));
+          return feedback;
+        },
       });
       return json(200, result);
     }
-    if (path === "assistant/feedback" && request.method === "POST") {
+    if (["feedback", "assistant/feedback"].includes(path) && request.method === "POST") {
       sameOrigin(request);
       const input = await readJson(request);
       const message = String(input.message ?? "").trim();
       if (!message || message.length > 2000) throw new LedgerError("Feedback muss zwischen 1 und 2.000 Zeichen lang sein.");
       const feedback = { id: randomUUID(), message };
-      await withTenantContext(user.id, tenantId, async (tx) => tx.insert(tenantFeedback).values({
+      await withTenantContext(user.id, tenantId, async (tx) => tx.insert(feedbackItems).values({
         ...feedback,
         tenantId,
         userId: user.id,
       }));
       return json(201, { feedback });
     }
-    if (path === "assistant/feedback" && request.method === "GET") {
+    if (["feedback", "assistant/feedback"].includes(path) && request.method === "GET") {
       const feedback = await withTenantContext(user.id, tenantId, async (tx) => {
         const [membership] = await tx.select({ role: tenantMemberships.role })
           .from(tenantMemberships).where(and(
@@ -506,11 +515,11 @@ export async function handleCloudApi(request: NextRequest, resource: string[]) {
           throw Object.assign(new Error("Nur Mandanten-Admins können Feedback ansehen."), { status: 403 });
         }
         return tx.select({
-          id: tenantFeedback.id,
-          message: tenantFeedback.message,
-          createdAt: tenantFeedback.createdAt,
-        }).from(tenantFeedback).where(eq(tenantFeedback.tenantId, tenantId))
-          .orderBy(desc(tenantFeedback.createdAt), desc(tenantFeedback.id));
+          id: feedbackItems.id,
+          message: feedbackItems.message,
+          createdAt: feedbackItems.createdAt,
+        }).from(feedbackItems).where(eq(feedbackItems.tenantId, tenantId))
+          .orderBy(desc(feedbackItems.createdAt), desc(feedbackItems.id));
       });
       return json(200, { feedback });
     }

@@ -12,7 +12,26 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
     loginEmail: "local@example.test",
     loginPassword: "a-strong-local-password",
     sessionSecret: "a-random-local-session-secret-that-is-long-enough",
-    assistantGenerate: async () => ({
+    assistantGenerate: async ({ prompt }) => prompt.includes("Verbesserung")
+      ? {
+        intent: "feedback",
+        status: "clarification",
+        message: "Vorschlag erkannt.",
+        missingFields: [],
+        ambiguities: [],
+        booking: {
+          date: "",
+          description: "",
+          bookingType: "purchase",
+          accountId: "",
+          counterpartyAccountId: "",
+          paymentMethodId: "",
+          taxCodeId: "",
+          grossAmount: "",
+        },
+      }
+      : ({
+      intent: "booking",
       status: "ready",
       message: "Vorschlag geprüft.",
       missingFields: [],
@@ -107,7 +126,7 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
     }),
   });
   assert.equal(post.status, 201);
-  const assistantPost = await fetch(`${origin}/api/assistant?tenantId=${session.tenants[0].id}`, {
+  const assistantPost = await fetch(`${origin}/api/ai/assistant?tenantId=${session.tenants[0].id}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json", Origin: origin },
     body: JSON.stringify({ prompt: `Büromaterial, 12,50 EUR, 20 % USt, Bank, 11.02.${new Date().getFullYear()}` }),
@@ -115,21 +134,28 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
   assert.equal(assistantPost.status, 200);
   assert.equal((await assistantPost.json()).status, "posted");
 
-  const feedbackPost = await fetch(`${origin}/api/assistant/feedback?tenantId=${session.tenants[0].id}`, {
+  const feedbackPost = await fetch(`${origin}/api/feedback?tenantId=${session.tenants[0].id}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "application/json", Origin: origin },
     body: JSON.stringify({ message: "Bitte die Kontensuche verbessern." }),
   });
   assert.equal(feedbackPost.status, 201);
-  const ownFeedback = await fetch(`${origin}/api/assistant/feedback?tenantId=${session.tenants[0].id}`, { headers });
-  assert.equal((await ownFeedback.json()).feedback.length, 1);
-  const otherTenantFeedback = await fetch(`${origin}/api/assistant/feedback?tenantId=${session.tenants[1].id}`, { headers });
+  const assistantFeedback = await fetch(`${origin}/api/ai/assistant?tenantId=${session.tenants[0].id}`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({ prompt: "Verbesserungsvorschlag: kürzere Kontonamen" }),
+  });
+  assert.equal(assistantFeedback.status, 200);
+  assert.equal((await assistantFeedback.json()).status, "feedback_saved");
+  const ownFeedback = await fetch(`${origin}/api/feedback?tenantId=${session.tenants[0].id}`, { headers });
+  assert.equal((await ownFeedback.json()).feedback.length, 2);
+  const otherTenantFeedback = await fetch(`${origin}/api/feedback?tenantId=${session.tenants[1].id}`, { headers });
   assert.deepEqual((await otherTenantFeedback.json()).feedback, []);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM journal_entries WHERE tenant_id = ?")
     .get(session.tenants[0].id).count, 2);
   db.prepare("UPDATE tenant_memberships SET role = 'viewer' WHERE tenant_id = ? AND user_id = 'local-user'")
     .run(session.tenants[0].id);
-  const forbiddenFeedback = await fetch(`${origin}/api/assistant/feedback?tenantId=${session.tenants[0].id}`, { headers });
+  const forbiddenFeedback = await fetch(`${origin}/api/feedback?tenantId=${session.tenants[0].id}`, { headers });
   assert.equal(forbiddenFeedback.status, 403);
   db.prepare("UPDATE tenant_memberships SET role = 'admin' WHERE tenant_id = ? AND user_id = 'local-user'")
     .run(session.tenants[0].id);
