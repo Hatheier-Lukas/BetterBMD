@@ -29,6 +29,8 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'
 npm.cmd start
 ```
 
+`GEMINI_API_KEY` ist optional und bleibt ausschließlich eine serverseitige Umgebungsvariable (`process.env.GEMINI_API_KEY`). Es ist derzeit keine Gemini-Funktion integriert; der Schlüssel wird weder an den Browser übermittelt noch protokolliert. Trage einen persönlichen Schlüssel bei Bedarf nur in `.env` ein, niemals in `public/` oder in eine `NEXT_PUBLIC_*`-Variable.
+
 Die App ist unter <http://127.0.0.1:3000> erreichbar. SQLite wird beim ersten Start unter `data/betterbmd.sqlite` angelegt. `.env` und `data/` sind von Git ausgeschlossen. Dieser Modus nutzt weder Neon noch Neon Auth.
 
 ## Neon-Cloud-Modus
