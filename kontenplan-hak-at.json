@@ -1,0 +1,722 @@
+[
+  {
+    "konto": "0110",
+    "klasse": 0,
+    "bezeichnung": "Patentrechte, Lizenzen"
+  },
+  {
+    "konto": "0120",
+    "klasse": 0,
+    "bezeichnung": "Datenverarbeitungsprogramme"
+  },
+  {
+    "konto": "0121",
+    "klasse": 0,
+    "bezeichnung": "Geringwertige Datenverarbeitungsprogramme"
+  },
+  {
+    "konto": "0180",
+    "klasse": 0,
+    "bezeichnung": "Geleistete Anzahlungen auf immaterielle Vermögensgegenstände des Anlagevermögens"
+  },
+  {
+    "konto": "0200",
+    "klasse": 0,
+    "bezeichnung": "Unbebaute Grundstücke"
+  },
+  {
+    "konto": "0210",
+    "klasse": 0,
+    "bezeichnung": "Bebaute Grundstücke (Grundwert)"
+  },
+  {
+    "konto": "0300",
+    "klasse": 0,
+    "bezeichnung": "Gebäude"
+  },
+  {
+    "konto": "0400",
+    "klasse": 0,
+    "bezeichnung": "Maschinen"
+  },
+  {
+    "konto": "0450",
+    "klasse": 0,
+    "bezeichnung": "Sonstige Betriebsanlagen"
+  },
+  {
+    "konto": "0480",
+    "klasse": 0,
+    "bezeichnung": "Geringwertige Maschinen"
+  },
+  {
+    "konto": "0500",
+    "klasse": 0,
+    "bezeichnung": "Werkzeuge"
+  },
+  {
+    "konto": "0550",
+    "klasse": 0,
+    "bezeichnung": "Geringwertige Werkzeuge"
+  },
+  {
+    "konto": "0600",
+    "klasse": 0,
+    "bezeichnung": "Betriebs- und Geschäftsausstattung"
+  },
+  {
+    "konto": "0620",
+    "klasse": 0,
+    "bezeichnung": "Büromaschinen, EDV-Anlagen"
+  },
+  {
+    "konto": "0630",
+    "klasse": 0,
+    "bezeichnung": "Pkw und Kombis"
+  },
+  {
+    "konto": "0640",
+    "klasse": 0,
+    "bezeichnung": "Lkw"
+  },
+  {
+    "konto": "0670",
+    "klasse": 0,
+    "bezeichnung": "Geringwertige Betriebs- und Geschäftsausstattung"
+  },
+  {
+    "konto": "0672",
+    "klasse": 0,
+    "bezeichnung": "Geringwertige Büromaschinen, EDV-Anlagen"
+  },
+  {
+    "konto": "0700",
+    "klasse": 0,
+    "bezeichnung": "Geleistete Anzahlungen auf Sachanlagen 20 %"
+  },
+  {
+    "konto": "0800",
+    "klasse": 0,
+    "bezeichnung": "Beteiligungen"
+  },
+  {
+    "konto": "0930",
+    "klasse": 0,
+    "bezeichnung": "Festverzinsliche Wertpapiere des Anlagevermögens"
+  },
+  {
+    "konto": "1000",
+    "klasse": 1,
+    "bezeichnung": "Bezugsverrechnung"
+  },
+  {
+    "konto": "1100",
+    "klasse": 1,
+    "bezeichnung": "Rohstoffvorrat"
+  },
+  {
+    "konto": "1200",
+    "klasse": 1,
+    "bezeichnung": "Vorrat bezogene Teile"
+  },
+  {
+    "konto": "1250",
+    "klasse": 1,
+    "bezeichnung": "Vorrat Ersatzteile"
+  },
+  {
+    "konto": "1300",
+    "klasse": 1,
+    "bezeichnung": "Hilfsstoffvorrat"
+  },
+  {
+    "konto": "1340",
+    "klasse": 1,
+    "bezeichnung": "Vorrat Verpackungsmaterial"
+  },
+  {
+    "konto": "1350",
+    "klasse": 1,
+    "bezeichnung": "Vorrat Betriebsstoffe"
+  },
+  {
+    "konto": "1360",
+    "klasse": 1,
+    "bezeichnung": "Vorrat Heizöl"
+  },
+  {
+    "konto": "1364",
+    "klasse": 1,
+    "bezeichnung": "Vorrat feste Brennstoffe"
+  },
+  {
+    "konto": "1365",
+    "klasse": 1,
+    "bezeichnung": "Vorrat Schmiermittel"
+  },
+  {
+    "konto": "1370",
+    "klasse": 1,
+    "bezeichnung": "Vorrat Reinigungsmaterial"
+  },
+  {
+    "konto": "1390",
+    "klasse": 1,
+    "bezeichnung": "Vorrat Büromaterial"
+  },
+  {
+    "konto": "1400",
+    "klasse": 1,
+    "bezeichnung": "Unfertige Erzeugnisse"
+  },
+  {
+    "konto": "1500",
+    "klasse": 1,
+    "bezeichnung": "Fertige Erzeugnisse"
+  },
+  {
+    "konto": "1600",
+    "klasse": 1,
+    "bezeichnung": "Handelswarenvorrat"
+  },
+  {
+    "konto": "1680",
+    "klasse": 1,
+    "bezeichnung": "Emballagen-Vorrat"
+  },
+  {
+    "konto": "1800",
+    "klasse": 1,
+    "bezeichnung": "Geleistete Anzahlungen auf Vorräte 20 %"
+  },
+  {
+    "konto": "1801",
+    "klasse": 1,
+    "bezeichnung": "Geleistete Anzahlungen auf Vorräte 10 %"
+  },
+  {
+    "konto": "1802",
+    "klasse": 1,
+    "bezeichnung": "Geleistete Anzahlungen auf Vorräte 13 %"
+  },
+  {
+    "konto": "2000",
+    "klasse": 2,
+    "bezeichnung": "Lieferforderungen (Forderungen aus Lieferungen und Leistungen Inland, Kundensammelkonto)"
+  },
+  {
+    "konto": "2070",
+    "klasse": 2,
+    "bezeichnung": "Verrechnungskonto erhaltene Anzahlungen"
+  },
+  {
+    "konto": "2100",
+    "klasse": 2,
+    "bezeichnung": "Lieferforderungen Währungsunion"
+  },
+  {
+    "konto": "2150",
+    "klasse": 2,
+    "bezeichnung": "Lieferforderungen sonstiges Ausland (Nicht-Währungsunion)"
+  },
+  {
+    "konto": "2300",
+    "klasse": 2,
+    "bezeichnung": "Sonstige Forderungen"
+  },
+  {
+    "konto": "2320",
+    "klasse": 2,
+    "bezeichnung": "Gegebene Darlehen"
+  },
+  {
+    "konto": "2330",
+    "klasse": 2,
+    "bezeichnung": "Forderungen aus Darlehenszinsen"
+  },
+  {
+    "konto": "2340",
+    "klasse": 2,
+    "bezeichnung": "Forderungen aus Beteiligungserträgen"
+  },
+  {
+    "konto": "2350",
+    "klasse": 2,
+    "bezeichnung": "Forderungen aus Wertpapierzinsen"
+  },
+  {
+    "konto": "2360",
+    "klasse": 2,
+    "bezeichnung": "Forderungen aus Leasinggeschäften"
+  },
+  {
+    "konto": "2380",
+    "klasse": 2,
+    "bezeichnung": "Guthaben bei Lieferanten (nicht aus Anzahlungen)"
+  },
+  {
+    "konto": "2400",
+    "klasse": 2,
+    "bezeichnung": "Lohn- und Gehaltsvorschüsse"
+  },
+  {
+    "konto": "2500",
+    "klasse": 2,
+    "bezeichnung": "Vorsteuer"
+  },
+  {
+    "konto": "2510",
+    "klasse": 2,
+    "bezeichnung": "Vorsteuer aus ig. Erwerben"
+  },
+  {
+    "konto": "2520",
+    "klasse": 2,
+    "bezeichnung": "Einfuhrumsatzsteuer"
+  },
+  {
+    "konto": "2620",
+    "klasse": 2,
+    "bezeichnung": "Aktien des Umlaufvermögens"
+  },
+  {
+    "konto": "2650",
+    "klasse": 2,
+    "bezeichnung": "Festverzinsliche Wertpapiere des Umlaufvermögens"
+  },
+  {
+    "konto": "2700",
+    "klasse": 2,
+    "bezeichnung": "Kassa"
+  },
+  {
+    "konto": "2800",
+    "klasse": 2,
+    "bezeichnung": "Bank (Guthaben bei Kreditinstituten)"
+  },
+  {
+    "konto": "2870",
+    "klasse": 2,
+    "bezeichnung": "Barverkehr mit Banken"
+  },
+  {
+    "konto": "2880",
+    "klasse": 2,
+    "bezeichnung": "Forderungen Kreditkartenunternehmen"
+  },
+  {
+    "konto": "2885",
+    "klasse": 2,
+    "bezeichnung": "Forderungen Debitkarten"
+  },
+  {
+    "konto": "2890",
+    "klasse": 2,
+    "bezeichnung": "Schwebende Geldbewegungen"
+  },
+  {
+    "konto": "2905",
+    "klasse": 2,
+    "bezeichnung": "Aktivposten Leasingfahrzeuge"
+  },
+  {
+    "konto": "3000",
+    "klasse": 3,
+    "bezeichnung": "Rückstellungen"
+  },
+  {
+    "konto": "3120",
+    "klasse": 3,
+    "bezeichnung": "Bank (Bankschuld, Verbindlichkeiten gegenüber Kreditinstituten)"
+  },
+  {
+    "konto": "3130",
+    "klasse": 3,
+    "bezeichnung": "Barverkehr mit Banken"
+  },
+  {
+    "konto": "3150",
+    "klasse": 3,
+    "bezeichnung": "Darlehen (von einer Bank)"
+  },
+  {
+    "konto": "3160",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten aus Darlehenszinsen (zu 3150)"
+  },
+  {
+    "konto": "3180",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten Kreditkartenunternehmen"
+  },
+  {
+    "konto": "3190",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten Debitkarten"
+  },
+  {
+    "konto": "3200",
+    "klasse": 3,
+    "bezeichnung": "Erhaltene Anzahlungen 20 %"
+  },
+  {
+    "konto": "3201",
+    "klasse": 3,
+    "bezeichnung": "Erhaltene Anzahlungen 10 %"
+  },
+  {
+    "konto": "3202",
+    "klasse": 3,
+    "bezeichnung": "Erhaltene Anzahlungen 13 %"
+  },
+  {
+    "konto": "3203",
+    "klasse": 3,
+    "bezeichnung": "Erhaltene Anzahlungen 0 %"
+  },
+  {
+    "konto": "3300",
+    "klasse": 3,
+    "bezeichnung": "Lieferverbindlichkeiten (Verbindlichkeiten aus Lieferungen und Leistungen Inland, Lieferantensammelkonto)"
+  },
+  {
+    "konto": "3350",
+    "klasse": 3,
+    "bezeichnung": "Verrechnungskonto geleistete Anzahlungen"
+  },
+  {
+    "konto": "3360",
+    "klasse": 3,
+    "bezeichnung": "Lieferverbindlichkeiten Währungsunion"
+  },
+  {
+    "konto": "3370",
+    "klasse": 3,
+    "bezeichnung": "Lieferverbindlichkeiten sonstiges Ausland (Nicht-Währungsunion)"
+  },
+  {
+    "konto": "3500",
+    "klasse": 3,
+    "bezeichnung": "Umsatzsteuer"
+  },
+  {
+    "konto": "3510",
+    "klasse": 3,
+    "bezeichnung": "Erwerbsteuer (USt aus ig. Erwerben)"
+  },
+  {
+    "konto": "3520",
+    "klasse": 3,
+    "bezeichnung": "USt-Zahllast"
+  },
+  {
+    "konto": "3540",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten Finanzamt (Verrechnungskonto Finanzamt)"
+  },
+  {
+    "konto": "3570",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten Zollamt"
+  },
+  {
+    "konto": "3600",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten Gesundheitskasse"
+  },
+  {
+    "konto": "3610",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten Gemeinde (Stadt)"
+  },
+  {
+    "konto": "3700",
+    "klasse": 3,
+    "bezeichnung": "Darlehen (nicht von einer Bank)"
+  },
+  {
+    "konto": "3710",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten aus Darlehenszinsen (zu 3700)"
+  },
+  {
+    "konto": "3750",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten gegenüber Kunden (nicht aus Anzahlungen)"
+  },
+  {
+    "konto": "3800",
+    "klasse": 3,
+    "bezeichnung": "Sonstige Verbindlichkeiten"
+  },
+  {
+    "konto": "3850",
+    "klasse": 3,
+    "bezeichnung": "Verbindlichkeiten gegen Mitarbeiter aus der Bezugsverrechnung"
+  },
+  {
+    "konto": "4000",
+    "klasse": 4,
+    "bezeichnung": "Handelswarenerlöse 20 % (Fertigerzeugniserlöse oder andere Erlöse oder Erträge aus der Hauptleistung des Unternehmens)"
+  },
+  {
+    "konto": "4001",
+    "klasse": 4,
+    "bezeichnung": "Handelswarenerlöse 10 %"
+  },
+  {
+    "konto": "4002",
+    "klasse": 4,
+    "bezeichnung": "Handelswarenerlöse 13 %"
+  },
+  {
+    "konto": "4010",
+    "klasse": 4,
+    "bezeichnung": "Erlöse aus ig. Lieferungen"
+  },
+  {
+    "konto": "4015",
+    "klasse": 4,
+    "bezeichnung": "Exporterlöse"
+  },
+  {
+    "konto": "4100",
+    "klasse": 4,
+    "bezeichnung": "Fertigerzeugniserlöse 20 %"
+  },
+  {
+    "konto": "4101",
+    "klasse": 4,
+    "bezeichnung": "Fertigerzeugniserlöse 10 %"
+  },
+  {
+    "konto": "4180",
+    "klasse": 4,
+    "bezeichnung": "Emballagen-Erlöse"
+  },
+  {
+    "konto": "4400",
+    "klasse": 4,
+    "bezeichnung": "Erlösberichtigungen 20 %"
+  },
+  {
+    "konto": "4401",
+    "klasse": 4,
+    "bezeichnung": "Erlösberichtigungen 10 %"
+  },
+  {
+    "konto": "4402",
+    "klasse": 4,
+    "bezeichnung": "Erlösberichtigungen 13 %"
+  },
+  {
+    "konto": "4403",
+    "klasse": 4,
+    "bezeichnung": "Erlösberichtigungen 0 %"
+  },
+  {
+    "konto": "4405",
+    "klasse": 4,
+    "bezeichnung": "Erlösberichtigungen ig. Lieferungen"
+  },
+  {
+    "konto": "4406",
+    "klasse": 4,
+    "bezeichnung": "Erlösberichtigungen Export"
+  },
+  {
+    "konto": "4410",
+    "klasse": 4,
+    "bezeichnung": "Kundenskonti 20 %"
+  },
+  {
+    "konto": "4411",
+    "klasse": 4,
+    "bezeichnung": "Kundenskonti 10 %"
+  },
+  {
+    "konto": "4412",
+    "klasse": 4,
+    "bezeichnung": "Kundenskonti 13 %"
+  },
+  {
+    "konto": "4415",
+    "klasse": 4,
+    "bezeichnung": "Kundenskonti aus ig. Lieferungen"
+  },
+  {
+    "konto": "4416",
+    "klasse": 4,
+    "bezeichnung": "Kundenskonti Export"
+  },
+  {
+    "konto": "4500",
+    "klasse": 4,
+    "bezeichnung": "Bestandsveränderungen"
+  },
+  {
+    "konto": "4610",
+    "klasse": 4,
+    "bezeichnung": "Versicherungsentschädigungen für Anlagenabgänge"
+  },
+  {
+    "konto": "4810",
+    "klasse": 4,
+    "bezeichnung": "Mieterträge (Pachterträge)"
+  },
+  {
+    "konto": "4820",
+    "klasse": 4,
+    "bezeichnung": "Provisionserträge"
+  },
+  {
+    "konto": "4840",
+    "klasse": 4,
+    "bezeichnung": "Fremdwährungskursgewinne"
+  },
+  {
+    "konto": "4850",
+    "klasse": 4,
+    "bezeichnung": "Erträge aus Konventionalstrafen"
+  },
+  {
+    "konto": "4860",
+    "klasse": 4,
+    "bezeichnung": "Versicherungsentschädigungen (sonstige)"
+  },
+  {
+    "konto": "4880",
+    "klasse": 4,
+    "bezeichnung": "Übrige betriebliche Erträge 20 %"
+  },
+  {
+    "konto": "4881",
+    "klasse": 4,
+    "bezeichnung": "Übrige betriebliche Erträge 10 %"
+  },
+  {
+    "konto": "4882",
+    "klasse": 4,
+    "bezeichnung": "Übrige betriebliche Erträge 13 %"
+  },
+  {
+    "konto": "4883",
+    "klasse": 4,
+    "bezeichnung": "Übrige betriebliche Erträge 0 %"
+  },
+  {
+    "konto": "4890",
+    "klasse": 4,
+    "bezeichnung": "Mahnspesenvergütungen"
+  },
+  {
+    "konto": "4900",
+    "klasse": 4,
+    "bezeichnung": "Eigenverbrauch 20 %"
+  },
+  {
+    "konto": "4901",
+    "klasse": 4,
+    "bezeichnung": "Eigenverbrauch 10 %"
+  },
+  {
+    "konto": "4902",
+    "klasse": 4,
+    "bezeichnung": "Eigenverbrauch 13 %"
+  },
+  {
+    "konto": "4903",
+    "klasse": 4,
+    "bezeichnung": "Eigenverbrauch 0 %"
+  },
+  {
+    "konto": "5000",
+    "klasse": 5,
+    "bezeichnung": "Handelswareneinsatz 20 %"
+  },
+  {
+    "konto": "5001",
+    "klasse": 5,
+    "bezeichnung": "Handelswareneinsatz 10 %"
+  },
+  {
+    "konto": "5002",
+    "klasse": 5,
+    "bezeichnung": "Handelswareneinsatz 13 %"
+  },
+  {
+    "konto": "5080",
+    "klasse": 5,
+    "bezeichnung": "Emballagen-Einsatz"
+  },
+  {
+    "konto": "5100",
+    "klasse": 5,
+    "bezeichnung": "Rohstoffverbrauch (-einsatz)"
+  },
+  {
+    "konto": "5200",
+    "klasse": 5,
+    "bezeichnung": "Verbrauch von bezogenen Teilen"
+  },
+  {
+    "konto": "5300",
+    "klasse": 5,
+    "bezeichnung": "Hilfsstoffverbrauch"
+  },
+  {
+    "konto": "5340",
+    "klasse": 5,
+    "bezeichnung": "Verpackungsmaterialverbrauch"
+  },
+  {
+    "konto": "5400",
+    "klasse": 5,
+    "bezeichnung": "Betriebsstoffverbrauch"
+  },
+  {
+    "konto": "5410",
+    "klasse": 5,
+    "bezeichnung": "Schmiermittelverbrauch"
+  },
+  {
+    "konto": "5420",
+    "klasse": 5,
+    "bezeichnung": "Reparaturmaterialverbrauch"
+  },
+  {
+    "konto": "5450",
+    "klasse": 5,
+    "bezeichnung": "Reinigungsmaterialverbrauch"
+  },
+  {
+    "konto": "5500",
+    "klasse": 5,
+    "bezeichnung": "Verbrauch von Werkzeugen, Erzeugungshilfsmitteln"
+  },
+  {
+    "konto": "5510",
+    "klasse": 5,
+    "bezeichnung": "Ersatzteileverbrauch"
+  },
+  {
+    "konto": "5600",
+    "klasse": 5,
+    "bezeichnung": "Bezugskosten"
+  },
+  {
+    "konto": "5880",
+    "klasse": 5,
+    "bezeichnung": "Lieferantenskonti auf Wareneinkauf (Materialaufwand) 20 %"
+  },
+  {
+    "konto": "5881",
+    "klasse": 5,
+    "bezeichnung": "Lieferantenskonti auf Wareneinkauf (Materialaufwand) 10 %"
+  },
+  {
+    "konto": "5882",
+    "klasse": 5,
+    "bezeichnung": "Lieferantenskonti auf Wareneinkauf (Materialaufwand) 13 %"
+  }
+]
