@@ -181,6 +181,40 @@ export function hasTenantAccess(db, userId, tenantId) {
   `).get(userId, tenantId));
 }
 
+export function hasOpenFiscalPeriod(db, tenantId, date) {
+  return Boolean(db.prepare(`
+    SELECT 1 FROM fiscal_periods
+    WHERE tenant_id = ? AND starts_on <= ? AND ends_on >= ? AND status = 'open'
+  `).get(tenantId, date, date));
+}
+
+export function saveTenantFeedback(db, tenantId, userId, rawMessage) {
+  if (!hasTenantAccess(db, userId, tenantId)) {
+    throw new LedgerError("Mandant nicht gefunden.");
+  }
+  const message = String(rawMessage ?? "").trim();
+  if (!message || message.length > 2000) throw new LedgerError("Feedback muss zwischen 1 und 2.000 Zeichen lang sein.");
+  const id = randomUUID();
+  db.prepare("INSERT INTO tenant_feedback (id, tenant_id, user_id, message) VALUES (?, ?, ?, ?)")
+    .run(id, tenantId, userId, message);
+  return { id, message };
+}
+
+export function listTenantFeedback(db, tenantId, userId) {
+  const membership = db.prepare(`
+    SELECT role FROM tenant_memberships WHERE tenant_id = ? AND user_id = ?
+  `).get(tenantId, userId);
+  if (!membership || membership.role !== "admin") {
+    throw Object.assign(new LedgerError("Nur Mandanten-Admins können Feedback ansehen."), { status: 403 });
+  }
+  return db.prepare(`
+    SELECT f.id, f.message, f.created_at AS createdAt
+    FROM tenant_feedback f
+    WHERE f.tenant_id = ?
+    ORDER BY f.created_at DESC, f.id DESC
+  `).all(tenantId);
+}
+
 export function listAccounts(db, tenantId) {
   return db.prepare(`
     SELECT code AS id, name, account_type AS type, account_class AS accountClass,
@@ -253,7 +287,9 @@ export function insertAccounts(db, tenantId, inputs) {
 
 export function listTaxCodes(db, tenantId) {
   return db.prepare(`
-    SELECT id, label, rate_percent AS ratePercent
+    SELECT id, label, rate_percent AS ratePercent,
+      purchase_tax_account_code AS purchaseTaxAccountCode,
+      sales_tax_account_code AS salesTaxAccountCode
     FROM tax_codes WHERE tenant_id = ? ORDER BY rate_percent DESC
   `).all(tenantId);
 }

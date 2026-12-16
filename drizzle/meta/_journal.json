@@ -22,6 +22,13 @@
       "when": 1797446827733,
       "tag": "0002_talented_puck",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797448836178,
+      "tag": "0003_good_betty_ross",
+      "breakpoints": true
     }
   ]
 }

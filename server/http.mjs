@@ -6,6 +6,7 @@ import {
   deleteSession,
   findUserByEmail,
   getSessionUser,
+  hasOpenFiscalPeriod,
   hasTenantAccess,
   insertAccount,
   insertAccounts,
@@ -13,10 +14,13 @@ import {
   listJournalEntries,
   listPaymentMethods,
   listTaxCodes,
+  listTenantFeedback,
   listTenants,
+  saveTenantFeedback,
   savePaymentMethod,
 } from "./database.mjs";
 import { LedgerError } from "../public/src/ledger.js";
+import { AssistantError, generateGeminiResponse, processBookingPrompt } from "./assistant.mjs";
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -125,7 +129,7 @@ function checkedDate(value, label) {
   return date;
 }
 
-export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret }) {
+export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret, assistantGenerate = generateGeminiResponse }) {
   const expectedEmail = loginEmail.toLocaleLowerCase("de");
 
   const server = createServer(async (request, response) => {
@@ -195,6 +199,35 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret 
         const tenantId = tenantIdFrom(url);
         if (!hasTenantAccess(db, user.id, tenantId)) {
           json(response, 404, { error: "Mandant nicht gefunden." });
+          return;
+        }
+        if (request.method === "POST" && url.pathname === "/api/assistant") {
+          requireSameOrigin(request);
+          const body = await parseJson(request);
+          const context = {
+            accounts: listAccounts(db, tenantId),
+            taxCodes: listTaxCodes(db, tenantId),
+            paymentMethods: listPaymentMethods(db, tenantId),
+          };
+          const result = await processBookingPrompt({
+            prompt: body.prompt,
+            context,
+            generate: assistantGenerate,
+            hasOpenPeriod: (date) => hasOpenFiscalPeriod(db, tenantId, date),
+            post: (entry) => createPostedEntry(db, tenantId, user.id, entry),
+          });
+          json(response, 200, result);
+          return;
+        }
+        if (request.method === "POST" && url.pathname === "/api/assistant/feedback") {
+          requireSameOrigin(request);
+          const body = await parseJson(request);
+          const feedback = saveTenantFeedback(db, tenantId, user.id, body.message);
+          json(response, 201, { feedback });
+          return;
+        }
+        if (request.method === "GET" && url.pathname === "/api/assistant/feedback") {
+          json(response, 200, { feedback: listTenantFeedback(db, tenantId, user.id) });
           return;
         }
         if (request.method === "GET" && url.pathname === "/api/accounts") {
@@ -281,7 +314,7 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret 
       json(response, 404, { error: "Nicht gefunden." });
     } catch (error) {
       if (response.headersSent || response.destroyed) return;
-      const status = error.status ?? (error instanceof LedgerError ? 400 : 500);
+      const status = error.status ?? (error instanceof LedgerError || error instanceof AssistantError ? 400 : 500);
       json(response, status, { error: status === 500 ? "Interner Fehler. Bitte Serverprotokoll prüfen." : error.message });
       if (status === 500) console.error(error);
     }

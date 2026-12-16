@@ -7,6 +7,7 @@ Ein Buchhaltungs-MVP mit schneller Belegerfassung, Journal und klarer Mandantent
 - **Cloud-Pfad:** Next.js App Router, Neon Managed Better Auth und PostgreSQL mit Drizzle ORM. Server-Routen authentifizieren Benutzer, prüfen die Mandantenmitgliedschaft und führen Zugriffe mit Transaktions-lokalem `app.user_id`/`app.tenant_id` aus. Die Migration aktiviert PostgreSQL Row-Level Security (RLS) und schützt gebuchte Datensätze vor Änderung/Löschung.
 - **Lokaler Entwicklungsmodus:** der vorhandene Node.js-HTTP-Server und SQLite bleiben als eigenständiger, cloudfreier Modus erhalten. Er verwendet ein lokales konfiguriertes Login und zwei Beispielsmandanten.
 - **Fachlogik:** `public/src/ledger.js` validiert Einkaufs-/Verkaufsbelege, berechnet Centbeträge und erstellt ausgeglichene Soll-/Haben-Zeilen. Die UI liegt in `public/`; `server/` und `lib/` kapseln lokalen bzw. Cloud-API- und Datenzugriff.
+- **Buchungsassistent:** Der optionale Gemini-Assistent verarbeitet nur die jeweils neue Nachricht und den für den aktiven Mandanten nötigen Konten-, Steuer- und Zahlungsartenkontext; Chatverlauf wird nicht übertragen und Gemini-Speicherung ist deaktiviert. Er bucht nur vollständige, eindeutige Eingangsbelege, die unabhängig serverseitig validiert wurden; andernfalls liefert er einen nicht gebuchten Entwurf oder eine Rückfrage. Feedback wird separat und mandantenbezogen gespeichert; ansehen können es nur Admins dieses Mandanten.
 - **Kontenplan:** `public/data/kontenplan-hak-at.json` ist eine unveränderte Projektkopie der bereitgestellten Quelle und speist den gemeinsamen Konten-Seed für lokale und neue Cloud-Mandanten. Die Datei enthält 144 Konten der Klassen 0–5; Klassen 6–9 fehlen. Der Bestand ist daher ausdrücklich kein vollständiger ÖEKR-Kontenplan und keine Rechtsprüfung. Die 10-%-/13-%-/20-%-Steuerkennzeichen sind Beispiele und verwenden mangels differenzierter Konten in der Quelle dieselben generischen Vorsteuer-/Umsatzsteuerkonten.
 - **Cloud-Onboarding:** Neue Neon-Auth-Benutzer erstellen ihren ersten Mandanten selbst; sie erhalten dafür eine Admin-Mitgliedschaft. Konten, Steuerkennzeichen, Zahlungsarten und die aktuelle offene Jahresperiode werden mandantenspezifisch angelegt.
 - **Mandantenspezifische Stammdaten:** Konten lassen sich einzeln anlegen oder als CSV importieren (Spalten `code,name,type`, optional `role,group`; bis zu 1.000 Konten pro Import). Kontoart `receivable` ist Aktiva, `payable` Passiva. Zahlungsarten ordnen ein Buchungssymbol und Gegenkonto zu; bei der Erfassung kann das Gegenkonto manuell überschrieben werden. Import und Erfassung bleiben auf den aktiven Mandanten beschränkt.
@@ -29,7 +30,7 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'
 npm.cmd start
 ```
 
-`GEMINI_API_KEY` ist optional und bleibt ausschließlich eine serverseitige Umgebungsvariable (`process.env.GEMINI_API_KEY`). Es ist derzeit keine Gemini-Funktion integriert; der Schlüssel wird weder an den Browser übermittelt noch protokolliert. Trage einen persönlichen Schlüssel bei Bedarf nur in `.env` ein, niemals in `public/` oder in eine `NEXT_PUBLIC_*`-Variable.
+`GEMINI_API_KEY` ist optional. Ohne den Schlüssel funktionieren Login, Stammdaten und manuelle Buchungen weiter; der KI-Assistent meldet dann, dass er nicht konfiguriert ist. Für den Assistenten trage den Schlüssel nur in `.env` ein: Er wird ausschließlich serverseitig über `process.env.GEMINI_API_KEY` verwendet und weder an den Browser übertragen noch protokolliert. Niemals in `public/` oder in eine `NEXT_PUBLIC_*`-Variable eintragen.
 
 Die App ist unter <http://127.0.0.1:3000> erreichbar. SQLite wird beim ersten Start unter `data/betterbmd.sqlite` angelegt. `.env` und `data/` sind von Git ausgeschlossen. Dieser Modus nutzt weder Neon noch Neon Auth.
 
@@ -44,6 +45,7 @@ DATABASE_URL=postgresql://...-pooler...  # gepoolt, für App-Anfragen
 DATABASE_URL_UNPOOLED=postgresql://...   # direkte Verbindung, nur Migrationen
 NEON_AUTH_BASE_URL=https://...          # Auth-URL des ausgewählten Neon-Branches
 NEON_AUTH_COOKIE_SECRET=...             # zufälliger Wert, mindestens 32 Zeichen
+GEMINI_API_KEY=                         # optional; nur serverseitig für den Buchungsassistenten
 ```
 
 `NEON_AUTH_COOKIE_SECRET` kann z. B. mit `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"` erzeugt werden. Geheimnisse gehören ausschließlich in lokale oder Deployment-Umgebungsvariablen. Managed Auth muss für den Branch aktiviert sein und die Auth-URL muss die von Neon angegebene URL enthalten.

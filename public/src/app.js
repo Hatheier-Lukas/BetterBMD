@@ -23,6 +23,10 @@ const state = {
   paymentMethods: [],
   entries: [],
   counterpartyManuallySelected: false,
+  assistantMessages: [],
+  assistantMode: "booking",
+  assistantBusy: false,
+  feedbackEntries: null,
   journalRequestId: 0,
 };
 
@@ -284,6 +288,44 @@ function renderPaymentMethods() {
     </section>`;
 }
 
+function renderAssistant() {
+  const isAdmin = activeTenant()?.role === "admin";
+  const transcript = state.assistantMessages.map((message) => `
+    <article class="assistant-message is-${message.role}">
+      <span class="assistant-message-role">${message.role === "user" ? "Du" : "BetterBMD"}</span>
+      <p>${escapeHtml(message.text)}</p>
+      ${message.entry ? `<small>Beleg ${escapeHtml(message.entry.voucherNumber)} · ${formatMoney(message.entry.grossCents)}</small>` : ""}
+      ${message.draft ? `<div class="assistant-draft"><strong>Entwurf (nicht gebucht)</strong><span>${escapeHtml(message.draft.description)}</span><small>${escapeHtml(message.draft.date)} · ${escapeHtml(message.draft.grossAmount)} EUR · Konto ${escapeHtml(message.draft.accountId)}</small></div>` : ""}
+    </article>`).join("");
+  const feedbackRows = state.feedbackEntries?.length
+    ? state.feedbackEntries.map((item) => `<article class="feedback-row"><p>${escapeHtml(item.message)}</p><small>${escapeHtml(formatDate(item.createdAt.slice(0, 10)))}</small></article>`).join("")
+    : `<p class="assistant-muted">Noch kein Feedback für diesen Mandanten.</p>`;
+  pageContent.innerHTML = `
+    <div class="page-heading">
+      <div><span class="eyebrow">ASSISTENT</span><h1>Buchungshilfe &amp; Feedback</h1><p class="page-subtitle">Beschreibe einen Eingangsbeleg. Bei fehlenden oder unklaren Angaben erstellt der Assistent nur einen Entwurf.</p></div>
+    </div>
+    <section class="assistant-panel panel">
+      <div class="assistant-tabs" role="tablist" aria-label="Assistentenmodus">
+        <button class="assistant-tab ${state.assistantMode === "booking" ? "is-active" : ""}" data-assistant-mode="booking" type="button">Buchungshilfe</button>
+        <button class="assistant-tab ${state.assistantMode === "feedback" ? "is-active" : ""}" data-assistant-mode="feedback" type="button">Vorschlag oder Feedback</button>
+      </div>
+      <div class="assistant-conversation" id="assistant-conversation" aria-live="polite">
+        ${transcript || `<article class="assistant-message is-assistant"><span class="assistant-message-role">BetterBMD</span><p>${state.assistantMode === "booking"
+          ? "Nenne Bruttobetrag inklusive Währung, USt-Satz, Zahlungsart und ein absolutes Datum (z. B. 16.12.2026). Unklare oder unvollständige Angaben werden nicht gebucht."
+          : "Teile einen Vorschlag oder Feedback zur Anwendung. Es wird getrennt von Buchungen gespeichert und ist nur für Mandanten-Admins sichtbar."}</p></article>`}
+      </div>
+      <form class="assistant-form" data-assistant-form>
+        <label class="sr-only" for="assistant-prompt">${state.assistantMode === "booking" ? "Eingangsbeleg beschreiben" : "Feedback eingeben"}</label>
+        <textarea id="assistant-prompt" name="prompt" rows="3" maxlength="2000" placeholder="${state.assistantMode === "booking" ? "z. B. Büromaterial, 120,00 EUR, 20 % USt, Bank, 16.12.2026" : "Dein Vorschlag oder Feedback …"}" required></textarea>
+        <div class="assistant-form-footer"><small>${state.assistantMode === "booking" ? "Die letzte Nachricht wird für sich verarbeitet; Chatverlauf wird nicht an Gemini gesendet." : "Feedback wird im aktiven Mandanten gespeichert."}</small><button class="button button-primary" type="submit" ${state.assistantBusy ? "disabled" : ""}>${state.assistantBusy ? "Wird verarbeitet …" : state.assistantMode === "booking" ? "Prüfen" : "Feedback speichern"}</button></div>
+      </form>
+    </section>
+    ${isAdmin ? `<section class="panel feedback-admin-panel"><div class="panel-heading"><div><h2>Mandantenfeedback</h2><p>Nur Mandanten-Admins können diese Einträge ansehen.</p></div><button class="button" type="button" data-load-feedback>Feedback laden</button></div><div class="feedback-list">${feedbackRows}</div></section>` : ""}
+  `;
+  const conversation = document.querySelector("#assistant-conversation");
+  conversation.scrollTop = conversation.scrollHeight;
+}
+
 function render() {
   renderTenantSelector();
   document.querySelector("#breadcrumb-current").textContent = {
@@ -291,6 +333,7 @@ function render() {
     journal: "Journal",
     accounts: "Konten",
     "payment-methods": "Zahlungsarten",
+    assistant: "Assistent",
   }[state.page];
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("is-active", item.dataset.page === state.page));
   if (state.page === "journal") renderJournal().catch(showPageError);
@@ -298,6 +341,7 @@ function render() {
     state.journalRequestId += 1;
     if (state.page === "accounts") renderAccounts();
     else if (state.page === "payment-methods") renderPaymentMethods();
+    else if (state.page === "assistant") renderAssistant();
     else renderDashboard();
   }
 }
@@ -307,7 +351,7 @@ function showPageError(error) {
 }
 
 function setPage(page) {
-  if (!["dashboard", "journal", "accounts", "payment-methods"].includes(page)) return;
+  if (!["dashboard", "journal", "accounts", "payment-methods", "assistant"].includes(page)) return;
   state.page = page;
   render();
 }
@@ -500,6 +544,8 @@ document.querySelector("#tenant-selector").addEventListener("change", async (eve
   state.tenantId = event.target.value;
   state.query = "";
   state.accountQuery = "";
+  state.assistantMessages = [];
+  state.feedbackEntries = null;
   try {
     await loadTenantData();
   } catch (error) {
@@ -571,6 +617,42 @@ document.addEventListener("focusout", (event) => {
 });
 
 pageContent.addEventListener("submit", async (event) => {
+  const assistantForm = event.target.closest("[data-assistant-form]");
+  if (assistantForm) {
+    event.preventDefault();
+    const prompt = String(new FormData(assistantForm).get("prompt") ?? "").trim();
+    if (!prompt || state.assistantBusy) return;
+    state.assistantMessages.push({ role: "user", text: prompt });
+    state.assistantBusy = true;
+    renderAssistant();
+    try {
+      if (state.assistantMode === "feedback") {
+        await apiRequest(`/api/assistant/feedback?tenantId=${encodeURIComponent(state.tenantId)}`, {
+          method: "POST",
+          body: JSON.stringify({ message: prompt }),
+        });
+        state.assistantMessages.push({ role: "assistant", text: "Danke, dein Feedback wurde für diesen Mandanten gespeichert." });
+      } else {
+        const result = await apiRequest(`/api/assistant?tenantId=${encodeURIComponent(state.tenantId)}`, {
+          method: "POST",
+          body: JSON.stringify({ prompt }),
+        });
+        state.assistantMessages.push({
+          role: "assistant",
+          text: result.message,
+          entry: result.entry,
+          draft: result.draft,
+        });
+        if (result.status === "posted") await loadTenantData();
+      }
+    } catch (error) {
+      state.assistantMessages.push({ role: "assistant", text: error.message });
+    } finally {
+      state.assistantBusy = false;
+      renderAssistant();
+    }
+    return;
+  }
   const form = event.target.closest("[data-payment-method-form]");
   if (!form) return;
   event.preventDefault();
@@ -584,6 +666,27 @@ pageContent.addEventListener("submit", async (event) => {
     await loadTenantData();
   } catch (error) {
     form.querySelector(".form-error").textContent = error.message;
+  }
+});
+
+pageContent.addEventListener("click", async (event) => {
+  const modeButton = event.target.closest("[data-assistant-mode]");
+  if (modeButton) {
+    state.assistantMode = modeButton.dataset.assistantMode;
+    renderAssistant();
+    return;
+  }
+  if (!event.target.closest("[data-load-feedback]")) return;
+  const button = event.target.closest("[data-load-feedback]");
+  button.disabled = true;
+  try {
+    const result = await apiRequest(`/api/assistant/feedback?tenantId=${encodeURIComponent(state.tenantId)}`);
+    state.feedbackEntries = result.feedback;
+  } catch (error) {
+    state.feedbackEntries = [];
+    state.assistantMessages.push({ role: "assistant", text: error.message });
+  } finally {
+    renderAssistant();
   }
 });
 
