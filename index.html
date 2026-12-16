@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7f6">
+    <title>BetterBMD — Buchhaltung</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./src/app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Hauptnavigation">
+        <a class="brand" href="#dashboard" aria-label="BetterBMD Startseite">
+          <span class="brand-mark" aria-hidden="true">B</span>
+          <span>better<span class="brand-light">bmd</span></span>
+        </a>
+
+        <div class="workspace-label">ARBEITSBEREICH</div>
+        <button class="workspace-switch" type="button" aria-label="Aktueller Mandant">
+          <span class="workspace-icon" aria-hidden="true">M</span>
+          <span class="workspace-copy"><strong>Musterunternehmen</strong><small>Lokaler Prototyp</small></span>
+          <span class="chevron" aria-hidden="true">⌄</span>
+        </button>
+
+        <nav class="nav-list" aria-label="Bereiche">
+          <button class="nav-item is-active" data-page="dashboard" type="button"><span aria-hidden="true">⌂</span> Übersicht</button>
+          <button class="nav-item" data-page="journal" type="button"><span aria-hidden="true">▤</span> Journal</button>
+          <button class="nav-item" data-page="accounts" type="button"><span aria-hidden="true">▦</span> Konten</button>
+        </nav>
+
+        <div class="sidebar-bottom">
+          <div class="help-card">
+            <span class="help-icon" aria-hidden="true">?</span>
+            <div><strong>Im Aufbau</strong><p>Dein Feedback hilft uns, die passende Buchhaltung zu entwickeln.</p></div>
+          </div>
+          <div class="profile">
+            <span class="avatar" aria-hidden="true">ML</span>
+            <span><strong>Max Leitner</strong><small>Administrator</small></span>
+            <span class="more" aria-hidden="true">···</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="breadcrumb"><span>Musterunternehmen</span><span aria-hidden="true">/</span><strong id="breadcrumb-current">Übersicht</strong></div>
+          <div class="topbar-actions">
+            <button class="search-trigger" id="open-command" type="button"><span aria-hidden="true">⌕</span> <span>Schnellsuche</span><kbd>⌘ K</kbd></button>
+            <button class="icon-button notification-button" type="button" aria-label="Benachrichtigungen"><span aria-hidden="true">♧</span><i></i></button>
+            <span class="top-avatar" aria-hidden="true">ML</span>
+          </div>
+        </header>
+
+        <section class="page-content" id="page-content" aria-live="polite"></section>
+      </main>
+    </div>
+
+    <dialog class="entry-dialog" id="entry-dialog" aria-labelledby="entry-title">
+      <form id="entry-form">
+        <div class="dialog-heading">
+          <div><span class="eyebrow">JOURNAL</span><h2 id="entry-title">Neue Buchung</h2></div>
+          <button class="icon-button close-dialog" type="button" aria-label="Schließen">×</button>
+        </div>
+        <p class="dialog-intro">Erfasse eine ausgeglichene Buchung mit einem Soll- und einem Habenkonto.</p>
+        <label class="field-label" for="entry-description">Buchungstext</label>
+        <input id="entry-description" name="description" type="text" maxlength="120" placeholder="z. B. Büromaterial" required>
+        <div class="form-row">
+          <div><label class="field-label" for="entry-date">Buchungsdatum</label><input id="entry-date" name="date" type="date" required></div>
+          <div><label class="field-label" for="entry-amount">Betrag</label><div class="amount-input"><span>€</span><input id="entry-amount" name="amount" type="number" min="0.01" step="0.01" placeholder="0,00" required></div></div>
+        </div>
+        <div class="form-row">
+          <div><label class="field-label" for="entry-debit">Sollkonto</label><select id="entry-debit" name="debitAccountId" required></select></div>
+          <div><label class="field-label" for="entry-credit">Habenkonto</label><select id="entry-credit" name="creditAccountId" required></select></div>
+        </div>
+        <p class="form-error" id="form-error" role="alert"></p>
+        <div class="dialog-footer"><span class="balance-note"><span aria-hidden="true">✓</span> Soll und Haben werden ausgeglichen</span><button class="button button-primary" type="submit">Buchung speichern <span aria-hidden="true">↗</span></button></div>
+      </form>
+    </dialog>
+
+    <dialog class="command-dialog" id="command-dialog" aria-label="Schnellsuche">
+      <div class="command-search"><span aria-hidden="true">⌕</span><input id="command-input" type="search" placeholder="Was möchtest du tun?" autocomplete="off"><kbd>ESC</kbd></div>
+      <div class="command-caption">SCHNELLZUGRIFF</div>
+      <button class="command-option" id="command-new-entry" type="button"><span class="command-option-icon" aria-hidden="true">＋</span><span><strong>Neue Buchung</strong><small>Eine Buchung im Journal erfassen</small></span><kbd>↵</kbd></button>
+      <button class="command-option" data-command-page="journal" type="button"><span class="command-option-icon" aria-hidden="true">▤</span><span><strong>Journal öffnen</strong><small>Buchungen ansehen und durchsuchen</small></span><kbd>J</kbd></button>
+      <button class="command-option" data-command-page="accounts" type="button"><span class="command-option-icon" aria-hidden="true">▦</span><span><strong>Konten öffnen</strong><small>Kontenplan ansehen</small></span><kbd>K</kbd></button>
+    </dialog>
+  </body>
+</html>
