@@ -1,49 +1,64 @@
 # BetterBMD
 
-Ein lokal ausführbares Buchhaltungs-MVP mit Anmeldung, Mandantenwechsel, Beispielkontenplan, steuerbasierter Belegerfassung und Journal. Der Kontenplan und die Steuerkennzeichen sind ausdrücklich Start-/Beispieldaten, keine geprüfte vollständige ÖEKR- oder Rechtskonformität.
+Ein Buchhaltungs-MVP mit schneller Belegerfassung, Journal und klarer Mandantentrennung. Kontenplan und Steuerkennzeichen sind ein **Start-/Beispielbestand**, keine geprüfte vollständige ÖEKR- oder Rechtskonformität. Korrekturen/Stornos und weitere produktive Buchhaltungsfunktionen fehlen noch.
 
-## Aufbau
+## Architektur
 
-- **Oberfläche:** responsives HTML, CSS und JavaScript-Module in `index.html`, `styles.css` und `src/app.js`.
-- **API und Anmeldung:** lokaler Node.js-HTTP-Server in `server/http.mjs`. Anmeldung nutzt ein nur lokal konfiguriertes Konto, zufällige opake Sitzungs-Cookies (`HttpOnly`, `SameSite=Strict`) und sitzungsgebundene HMAC-Hashes.
-- **Fachlogik:** `src/ledger.js` validiert Ein- und Ausgangsbelege, berechnet Steuerbeträge in Cent und erzeugt ausgeglichene Soll-/Haben-Zeilen.
-- **Datenzugriff:** `server/database.mjs` und `server/schema.sql` verwenden SQLite. Mandantenmitgliedschaft wird serverseitig bei jedem mandantenbezogenen Abruf und jeder Buchung geprüft. Zusammengesetzte Fremdschlüssel binden Belege, Perioden, Konten und Buchungszeilen an denselben Mandanten.
-- **Buchungsintegrität:** offene Buchungsperiode erforderlich, fortlaufender Belegnummernkreis je Mandant und Jahr, transaktionales Speichern, und Datenbank-Trigger verhindern Änderungen/Löschungen gebuchter Belege. Korrekturen/Stornos sind noch nicht implementiert.
+- **Cloud-Pfad:** Next.js App Router, Neon Managed Better Auth und PostgreSQL mit Drizzle ORM. Server-Routen authentifizieren Benutzer, prüfen die Mandantenmitgliedschaft und führen Zugriffe mit Transaktions-lokalem `app.user_id`/`app.tenant_id` aus. Die Migration aktiviert PostgreSQL Row-Level Security (RLS) und schützt gebuchte Datensätze vor Änderung/Löschung.
+- **Lokaler Entwicklungsmodus:** der vorhandene Node.js-HTTP-Server und SQLite bleiben als eigenständiger, cloudfreier Modus erhalten. Er verwendet ein lokales konfiguriertes Login und zwei Beispielsmandanten.
+- **Fachlogik:** `public/src/ledger.js` validiert Einkaufs-/Verkaufsbelege, berechnet Centbeträge und erstellt ausgeglichene Soll-/Haben-Zeilen. Die UI liegt in `public/`; `server/` und `lib/` kapseln lokalen bzw. Cloud-API- und Datenzugriff.
+- **Kontenplan:** `public/data/kontenplan-hak-at.json` ist eine unveränderte Projektkopie der bereitgestellten Quelle und speist den gemeinsamen Konten-Seed für lokale und neue Cloud-Mandanten. Die Datei enthält 144 Konten der Klassen 0–5; Klassen 6–9 fehlen. Der Bestand ist daher ausdrücklich kein vollständiger ÖEKR-Kontenplan und keine Rechtsprüfung. Die 10-%-/13-%-/20-%-Steuerkennzeichen sind Beispiele und verwenden mangels differenzierter Konten in der Quelle dieselben generischen Vorsteuer-/Umsatzsteuerkonten.
+- **Cloud-Onboarding:** Neue Neon-Auth-Benutzer erstellen ihren ersten Mandanten selbst; sie erhalten dafür eine Admin-Mitgliedschaft. Konten, Steuerkennzeichen, Zahlungsarten und die aktuelle offene Jahresperiode werden mandantenspezifisch angelegt.
+- **Mandantenspezifische Stammdaten:** Konten lassen sich einzeln anlegen oder als CSV importieren (Spalten `code,name,type`, optional `role,group`; bis zu 1.000 Konten pro Import). Kontoart `receivable` ist Aktiva, `payable` Passiva. Zahlungsarten ordnen ein Buchungssymbol und Gegenkonto zu; bei der Erfassung kann das Gegenkonto manuell überschrieben werden. Import und Erfassung bleiben auf den aktiven Mandanten beschränkt.
 
-Die lokale Variante ist ein Entwicklungsmodus mit einem konfigurierten Benutzer und zwei isolierten Beispielsmandanten. Sie ist nicht als produktionsreife Mehrbenutzer-Authentifizierung oder als Cloud-Betrieb gedacht. Die lokale SQLite-Datei wird nicht verschlüsselt; verwende den Modus nur mit unvertraulichen Beispieldaten auf einem geschützten Rechner. Es wird keine Neon-Ressource angelegt oder kontaktiert.
+Die Cloud- und lokale SQLite-Daten sind getrennt. Es werden keine lokalen Demo-Buchungen in Cloud-Mandanten importiert. Für Laufzeitverbindungen sollte ein eigener PostgreSQL-Rollenbenutzer ohne `BYPASSRLS` und ohne Tabellenbesitz verwendet werden; Migrationen werden mit einer separaten direkten Verbindung ausgeführt. PostgreSQL-Superuser können RLS grundsätzlich umgehen.
 
 ## Lokal starten
 
-Voraussetzung ist Node.js **22.5 oder neuer** (`node:sqlite` wird ohne zusätzliche Pakete verwendet). In PowerShell im Projektverzeichnis:
+Voraussetzung ist Node.js **22.5 oder neuer**. In PowerShell im Projektverzeichnis:
 
 ```powershell
+npm.cmd install
 Copy-Item .env.example .env
 ```
 
-In `.env` `LOCAL_LOGIN_EMAIL` und `LOCAL_LOGIN_PASSWORD` für das lokale Login setzen (Passwort: mindestens 12 Zeichen). `SESSION_SECRET` durch einen eigenen zufälligen Wert mit mindestens 32 Bytes ersetzen; generieren lässt er sich so:
+In `.env` `LOCAL_LOGIN_EMAIL` und `LOCAL_LOGIN_PASSWORD` setzen (Passwort: mindestens 12 Zeichen). `SESSION_SECRET` mit mindestens 32 Bytes ersetzen; generieren lässt er sich so:
 
 ```powershell
 node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
-```
-
-Dann starten:
-
-```powershell
 npm.cmd start
 ```
 
-Die Web-App ist unter <http://127.0.0.1:3000> erreichbar. Die Datenbank wird beim ersten Start unter `data/betterbmd.sqlite` angelegt. `.env` und `data/` sind von Git ausgeschlossen. Für einen frischen lokalen Beispieldatenbestand die App beenden und ausschließlich die Datei `data/betterbmd.sqlite` löschen; sie wird beim nächsten Start neu erstellt.
+Die App ist unter <http://127.0.0.1:3000> erreichbar. SQLite wird beim ersten Start unter `data/betterbmd.sqlite` angelegt. `.env` und `data/` sind von Git ausgeschlossen. Dieser Modus nutzt weder Neon noch Neon Auth.
 
-## Tests
+## Neon-Cloud-Modus
+
+Voraussetzung: ein vom Benutzer ausgewähltes und bereits eingerichtetes Neon-Projekt mit aktiviertem Managed Better Auth. Dieses Repository enthält `neon.ts` mit `auth: true`, richtet aber **keine** Cloud-Ressourcen ein. Die Cloud-E2E-Anmeldung und die Migration wurden hier nicht ausgeführt.
+
+In `.env.local` (nicht committen) setzen:
+
+```dotenv
+DATABASE_URL=postgresql://...-pooler...  # gepoolt, für App-Anfragen
+DATABASE_URL_UNPOOLED=postgresql://...   # direkte Verbindung, nur Migrationen
+NEON_AUTH_BASE_URL=https://...          # Auth-URL des ausgewählten Neon-Branches
+NEON_AUTH_COOKIE_SECRET=...             # zufälliger Wert, mindestens 32 Zeichen
+```
+
+`NEON_AUTH_COOKIE_SECRET` kann z. B. mit `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"` erzeugt werden. Geheimnisse gehören ausschließlich in lokale oder Deployment-Umgebungsvariablen. Managed Auth muss für den Branch aktiviert sein und die Auth-URL muss die von Neon angegebene URL enthalten.
+
+Vor der Migration Zielprojekt/Branch und Backup prüfen. `npm.cmd run db:migrate` ändert das Schema der durch `DATABASE_URL_UNPOOLED` bezeichneten Datenbank; es wird nicht automatisch ausgeführt. `drizzle/` enthält das versionierte Schema samt RLS- und Unveränderlichkeitstriggern. Danach Cloud-App lokal starten:
+
+```powershell
+npm.cmd run dev:cloud
+```
+
+Die Cloud-App läuft standardmäßig unter <http://localhost:3000>. Registrierung/Anmeldung verwendet Neon Managed Better Auth; ein neuer Benutzer muss beim ersten Besuch einen Mandanten anlegen. Es wurden weder Neon-Projekt/Branch erstellt noch Datenbankmigrationen oder Cloud-Seeds ausgeführt. Das MVP ersetzt keine fachliche oder steuerrechtliche Prüfung vor Produktivbetrieb.
+
+## Checks
 
 ```powershell
 npm.cmd test
+npm.cmd run typecheck
+npm.cmd run db:check
+npm.cmd run build:cloud
 ```
-
-## Cloud-Ausbau (noch nicht angeschlossen)
-
-Der aktuelle lokale Server nutzt absichtlich kein Neon und keine Cloud-Anmeldung. Für den geplanten Hosting-Ausbau sind mindestens eine Neon-PostgreSQL-Verbindung (`DATABASE_URL`, gepoolt für App-Anfragen; `DATABASE_URL_UNPOOLED`, direkt für Migrationen) sowie der Managed-Neon-Auth-Endpunkt (`NEON_AUTH_BASE_URL`) erforderlich. Die Werte gehören nur in lokale/Deployment-Umgebungsvariablen, nie ins Repository. Vor dem Produktivbetrieb müssen Auth, PostgreSQL-/Drizzle-Schema und Migrationen, tenant-scoped Datenzugriff samt RLS, Rollen/Rechte, Stornoabläufe, Backups und Steuer-/Kontenrahmenprüfung noch implementiert und getestet werden. Die Variablen in `.env.example` für Neon sind Dokumentationshinweise und werden von der lokalen App derzeit nicht gelesen.
-
-## Fachlicher Umfang und Grenzen
-
-Das MVP bucht einfache Einkaufs- und Verkaufsbelege mit Beispiel-Steuerkennzeichen von 20 %, 13 %, 10 % und 0 %. Für einen steuerpflichtigen Beleg entstehen Netto-, Steuer- und Bruttozeilen. Steuerkennzeichen und Kontenbezeichnungen dienen nur als Ausgangspunkt; ihre steuerliche Anwendbarkeit hängt vom konkreten Geschäftsvorfall ab und ist nicht geprüft. Perioden werden beim Start für das aktuelle Kalenderjahr als offen angelegt. Kontenpflege, Anlagenbuchhaltung, Zahlungsabgleich, Mahnwesen, Stornos und produktive Benutzer-/Rollenverwaltung fehlen noch.

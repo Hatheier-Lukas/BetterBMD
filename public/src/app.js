@@ -1,4 +1,4 @@
-import { filterJournalEntries } from "./ledger.js";
+import { filterJournalEntries, parseAccountCsv } from "./ledger.js";
 
 const appShell = document.querySelector("#app-shell");
 const loginScreen = document.querySelector("#login-screen");
@@ -16,10 +16,13 @@ const state = {
   accountQuery: "",
   tenants: [],
   tenantId: "",
+  cloudMode: false,
   user: null,
   accounts: [],
   taxCodes: [],
+  paymentMethods: [],
   entries: [],
+  counterpartyManuallySelected: false,
   journalRequestId: 0,
 };
 
@@ -50,7 +53,10 @@ async function apiRequest(path, options = {}) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 401 && path !== "/api/login") showLogin();
+    if (response.status === 401 && path !== "/api/login") {
+      if (state.cloudMode) window.location.assign("/auth/sign-in");
+      else showLogin();
+    }
     throw new Error(result.error ?? "Die Anfrage ist fehlgeschlagen.");
   }
   return result;
@@ -77,17 +83,22 @@ function renderTenantSelector() {
   document.querySelector("#user-name").textContent = state.user?.displayName ?? "Lokaler Benutzer";
   document.querySelector("#user-email").textContent = state.user?.email ?? "";
   document.querySelector(".breadcrumb > span:first-child").textContent = activeTenant()?.name ?? "";
+  document.querySelector(".workspace-copy small").textContent = state.cloudMode
+    ? "Zentrale PostgreSQL-Datenbank"
+    : "Lokale Beispieldaten";
 }
 
 async function loadTenantData() {
   const tenantQuery = `tenantId=${encodeURIComponent(state.tenantId)}`;
-  const [accountsResult, taxCodesResult, journalResult] = await Promise.all([
+  const [accountsResult, taxCodesResult, paymentMethodsResult, journalResult] = await Promise.all([
     apiRequest(`/api/accounts?${tenantQuery}`),
     apiRequest(`/api/tax-codes?${tenantQuery}`),
+    apiRequest(`/api/payment-methods?${tenantQuery}`),
     apiRequest(`/api/journal?${tenantQuery}`),
   ]);
   state.accounts = accountsResult.accounts;
   state.taxCodes = taxCodesResult.taxCodes;
+  state.paymentMethods = paymentMethodsResult.paymentMethods;
   state.entries = journalResult.entries;
   render();
 }
@@ -102,7 +113,7 @@ function entryRows(entries) {
     const emptyText = state.query
       ? "Passe deine Suche an oder versuche einen anderen Begriff."
       : "Erfasse deinen ersten Beleg, um das Journal zu füllen.";
-    return `<tr><td class="table-empty" colspan="7"><strong>${emptyTitle}</strong>${emptyText}</td></tr>`;
+    return `<tr><td class="table-empty" colspan="8"><strong>${emptyTitle}</strong>${emptyText}</td></tr>`;
   }
   return entries.map((entry) => {
     const debitAccounts = entry.lines.filter((line) => line.debitCents > 0);
@@ -110,6 +121,7 @@ function entryRows(entries) {
     return `
       <tr>
         <td class="voucher-cell">${escapeHtml(entry.voucherNumber)}</td>
+        <td>${entry.bookingSymbol ? `<span class="booking-symbol">${escapeHtml(entry.bookingSymbol)}</span>` : "—"}</td>
         <td>${formatDate(entry.date)}</td>
         <td class="entry-description">${escapeHtml(entry.description)}</td>
         <td class="account-cell">${debitAccounts.map((line) => `${escapeHtml(line.accountId)} · ${escapeHtml(line.accountName)}`).join("<br>")}</td>
@@ -123,7 +135,7 @@ function entryRows(entries) {
 function renderTable(entries, compact = false) {
   const visibleEntries = sortedEntries(entries);
   return `<div class="table-wrap"><table>
-    <thead><tr><th>BELEG-NR.</th><th>DATUM</th><th>BUCHUNGSTEXT</th><th>SOLL</th><th>HABEN</th><th class="amount-cell">BRUTTO</th><th>STATUS</th></tr></thead>
+    <thead><tr><th>BELEG-NR.</th><th>SYMBOL</th><th>DATUM</th><th>BUCHUNGSTEXT</th><th>SOLL</th><th>HABEN</th><th class="amount-cell">BRUTTO</th><th>STATUS</th></tr></thead>
     <tbody>${entryRows(compact ? visibleEntries.slice(0, 5) : visibleEntries)}</tbody>
   </table></div>`;
 }
@@ -187,15 +199,26 @@ function renderAccounts() {
     expense: "Aufwand",
     tax: "Steuer",
   };
+  const accountRoleLabels = {
+    general: "Allgemein",
+    receivable: "Forderung · AR",
+    payable: "Verbindlichkeit · AP",
+  };
   pageContent.innerHTML = `
     <div class="page-heading">
-      <div><span class="eyebrow">STAMMDATEN</span><h1>Konten</h1><p class="page-subtitle">ÖEKR-orientierter Start- und Beispielbestand für ${escapeHtml(activeTenant()?.name ?? "")}.</p></div>
-      <div class="accounts-toolbar"><input class="table-search" id="account-search" type="search" placeholder="Konto suchen …" aria-label="Konten durchsuchen" value="${escapeHtml(state.accountQuery)}"><span class="sample-notice">Beispielkontenplan · keine vollständige Kontenrahmen- oder Rechtsprüfung</span></div>
+      <div><span class="eyebrow">STAMMDATEN</span><h1>Konten</h1><p class="page-subtitle">Konten aus dem bereitgestellten HAK-Kontenplan und mandantenspezifische Ergänzungen für ${escapeHtml(activeTenant()?.name ?? "")}.</p></div>
+      <div class="accounts-toolbar"><input class="table-search" id="account-search" type="search" placeholder="Konto suchen …" aria-label="Konten durchsuchen" value="${escapeHtml(state.accountQuery)}"><button class="button button-primary account-add-button" data-action="new-account" type="button">＋ Konto anlegen</button><span class="sample-notice">Beispielkontenplan · keine vollständige Kontenrahmen- oder Rechtsprüfung</span></div>
     </div>
+    <form class="account-import" id="account-import-form">
+      <div><strong>Konten aus CSV importieren</strong><small>Spalten: code, name, type; optional: role, group. Typen: asset, liability, income, expense, tax. Bis zu 1.000 Konten.</small></div>
+      <input type="file" name="file" accept=".csv,text/csv" required aria-label="CSV-Datei mit Konten auswählen">
+      <button class="button" type="submit">Importieren</button>
+      <p id="account-import-status" role="status" aria-live="polite"></p>
+    </form>
     <div class="accounts-grid">${groups.length ? groups.map((group) => {
       const groupAccounts = visibleAccounts.filter((account) => account.group === group);
       return `<section class="account-group"><header class="account-group-header"><span class="account-group-icon" aria-hidden="true">▦</span><div><h2>${escapeHtml(group)}</h2><p>${groupAccounts.length} ${groupAccounts.length === 1 ? "Konto" : "Konten"}</p></div></header>
-        ${groupAccounts.map((account) => `<div class="account-row"><span class="account-number">${escapeHtml(account.id)}</span><span class="account-name">${escapeHtml(account.name)}</span><span class="account-type">${accountTypeLabels[account.type] ?? escapeHtml(account.type)}</span></div>`).join("")}</section>`;
+        ${groupAccounts.map((account) => `<div class="account-row"><span class="account-number">${escapeHtml(account.id)}</span><span class="account-name">${escapeHtml(account.name)}</span><span class="account-role-pill">${escapeHtml(accountRoleLabels[account.role] ?? "Allgemein")}</span><span class="account-type">${accountTypeLabels[account.type] ?? escapeHtml(account.type)}</span></div>`).join("")}</section>`;
     }).join("") : `<section class="panel table-empty"><strong>Keine Konten gefunden</strong>Ändere den Suchbegriff oder setze den Filter zurück.</section>`}</div>`;
   const search = document.querySelector("#account-search");
   search.addEventListener("input", () => {
@@ -206,16 +229,75 @@ function renderAccounts() {
     nextSearch.focus();
     nextSearch.setSelectionRange(cursor, cursor);
   });
+  document.querySelector("#account-import-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const status = document.querySelector("#account-import-status");
+    const file = form.querySelector('input[type="file"]').files?.[0];
+    status.textContent = "";
+    try {
+      if (!file) throw new Error("Wähle zuerst eine CSV-Datei aus.");
+      const accounts = parseAccountCsv(await file.text());
+      const result = await apiRequest(`/api/accounts/import?tenantId=${encodeURIComponent(state.tenantId)}`, {
+        method: "POST",
+        body: JSON.stringify({ accounts }),
+      });
+      state.accounts = [...state.accounts, ...result.accounts];
+      state.accountQuery = "";
+      renderAccounts();
+      document.querySelector("#account-import-status").textContent = `${result.accounts.length} Konten wurden importiert.`;
+      document.querySelector("#account-import-status").classList.add("is-success");
+    } catch (error) {
+      status.textContent = error.message;
+      status.classList.remove("is-success");
+    }
+  });
+}
+
+function renderPaymentMethods() {
+  const accountOptions = state.accounts.map((account) =>
+    `<option value="${escapeHtml(account.id)}">${escapeHtml(account.id)} · ${escapeHtml(account.name)}</option>`
+  ).join("");
+  const paymentMethodRow = (method) => `
+    <form class="payment-method-row" data-payment-method-form>
+      <input type="hidden" name="id" value="${escapeHtml(method?.id ?? "")}">
+      <label>Zahlungsart<input name="label" maxlength="60" required value="${escapeHtml(method?.label ?? "")}" placeholder="z. B. Bank"></label>
+      <label>Buchungssymbol<input name="bookingSymbol" maxlength="12" required value="${escapeHtml(method?.bookingSymbol ?? "")}" placeholder="z. B. BA"></label>
+      <label>Gegenkonto<select name="counterpartyAccountId" required>${accountOptions.replace(
+        `value="${escapeHtml(method?.counterpartyAccountId ?? "")}"`,
+        `value="${escapeHtml(method?.counterpartyAccountId ?? "")}" selected`,
+      )}</select></label>
+      <button class="button button-secondary" type="submit">${method ? "Speichern" : "Zahlungsart anlegen"}</button>
+      <p class="form-error" role="alert"></p>
+    </form>`;
+  pageContent.innerHTML = `
+    <div class="page-heading">
+      <div><span class="eyebrow">MANDANTENEINSTELLUNGEN</span><h1>Zahlungsarten</h1><p class="page-subtitle">Gegenkonto und Buchungssymbol für ${escapeHtml(activeTenant()?.name ?? "")} festlegen.</p></div>
+    </div>
+    <section class="panel">
+      <div class="panel-heading"><div><h2>Zahlungsart-Zuordnung</h2><p>Beim Belegerfassen werden diese Werte vorgeschlagen; manuelle Gegenkonten bleiben erhalten.</p></div></div>
+      <div class="payment-method-list">
+        ${state.paymentMethods.map((method) => paymentMethodRow(method)).join("")}
+        ${paymentMethodRow(null)}
+      </div>
+      <div class="panel-heading"><span class="sample-notice">Buchungssymbole sind mandantenspezifische Kürzel, keine normierten ÖEKR-Codes.</span></div>
+    </section>`;
 }
 
 function render() {
   renderTenantSelector();
-  document.querySelector("#breadcrumb-current").textContent = { dashboard: "Übersicht", journal: "Journal", accounts: "Konten" }[state.page];
+  document.querySelector("#breadcrumb-current").textContent = {
+    dashboard: "Übersicht",
+    journal: "Journal",
+    accounts: "Konten",
+    "payment-methods": "Zahlungsarten",
+  }[state.page];
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("is-active", item.dataset.page === state.page));
   if (state.page === "journal") renderJournal().catch(showPageError);
   else {
     state.journalRequestId += 1;
     if (state.page === "accounts") renderAccounts();
+    else if (state.page === "payment-methods") renderPaymentMethods();
     else renderDashboard();
   }
 }
@@ -225,22 +307,21 @@ function showPageError(error) {
 }
 
 function setPage(page) {
-  if (!["dashboard", "journal", "accounts"].includes(page)) return;
+  if (!["dashboard", "journal", "accounts", "payment-methods"].includes(page)) return;
   state.page = page;
   render();
 }
 
 function populateAccountOptions() {
-  const bookingType = document.querySelector("#entry-type").value;
-  const accountSelect = document.querySelector("#entry-account");
-  const accountType = bookingType === "purchase" ? "expense" : "income";
-  const counterpartAccounts = state.accounts.filter((account) => ["asset", "liability"].includes(account.type));
-  accountSelect.innerHTML = state.accounts
-    .filter((account) => account.type === accountType)
-    .map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.id)} · ${escapeHtml(account.name)}</option>`).join("");
-  document.querySelector("#entry-account-label").textContent = bookingType === "purchase" ? "Aufwandskonto" : "Ertragskonto";
-  document.querySelector("#entry-counterparty").innerHTML = counterpartAccounts
-    .map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.id)} · ${escapeHtml(account.name)}</option>`).join("");
+  const defaultType = document.querySelector("#entry-type").value === "purchase" ? "expense" : "income";
+  document.querySelector("#entry-account-label").textContent = "Buchungskonto";
+  const defaultAccount = state.accounts.find((account) => account.type === defaultType) ?? state.accounts[0];
+  if (defaultAccount) selectAccount("entry-account", defaultAccount.id);
+  else {
+    document.querySelector("#entry-account").value = "";
+    document.querySelector("#entry-account-input").value = "";
+  }
+  populatePaymentOptions();
 }
 
 function populateTaxOptions() {
@@ -249,9 +330,85 @@ function populateTaxOptions() {
   ).join("");
 }
 
+function populatePaymentOptions() {
+  const select = document.querySelector("#entry-payment-method");
+  select.innerHTML = state.paymentMethods.map((method) =>
+    `<option value="${escapeHtml(method.id)}">${escapeHtml(method.label)}</option>`
+  ).join("");
+  state.counterpartyManuallySelected = false;
+  applyPaymentMethodMapping();
+}
+
+function updateManualCounterpartyState() {
+  document.querySelector("#counterparty-manual-state")
+    .classList.toggle("hidden", !state.counterpartyManuallySelected);
+}
+
+function selectAccount(field, accountId, manual = false) {
+  const account = state.accounts.find((item) => item.id === accountId);
+  const picker = document.querySelector(`[data-account-picker="${field}"]`);
+  const input = picker.querySelector("[data-account-search]");
+  const hidden = document.getElementById(field);
+  const results = document.getElementById(input.getAttribute("aria-controls"));
+  input.value = account ? `${account.id} · ${account.name}` : "";
+  hidden.value = account?.id ?? "";
+  results.classList.add("hidden");
+  input.setAttribute("aria-expanded", "false");
+  input.removeAttribute("aria-activedescendant");
+  if (field === "entry-counterparty") {
+    state.counterpartyManuallySelected = manual;
+    updateManualCounterpartyState();
+  }
+}
+
+function applyPaymentMethodMapping() {
+  const method = state.paymentMethods.find((item) => item.id === document.querySelector("#entry-payment-method").value);
+  document.querySelector("#entry-booking-symbol").value = method?.bookingSymbol ?? "";
+  if (method && !state.counterpartyManuallySelected) {
+    selectAccount("entry-counterparty", method.counterpartyAccountId);
+  }
+}
+
+function renderAccountPicker(field, query = "") {
+  const input = document.querySelector(`[data-account-picker="${field}"] [data-account-search]`);
+  const results = document.getElementById(input.getAttribute("aria-controls"));
+  const normalizedQuery = query.toLocaleLowerCase("de").trim();
+  const matches = state.accounts.filter((account) =>
+    `${account.id} ${account.name} ${account.group} ${account.role ?? ""}`
+      .toLocaleLowerCase("de")
+      .includes(normalizedQuery)
+  );
+  results.innerHTML = matches.length
+    ? matches.map((account, index) => `
+      <button class="account-picker-option" id="${field}-option-${index}" data-account-option="${escapeHtml(account.id)}" data-account-field="${field}" role="option" aria-selected="false" type="button">
+        <strong>${escapeHtml(account.id)}</strong><span>${escapeHtml(account.name)}</span>
+      </button>`).join("")
+    : `<div class="account-picker-empty">Kein passendes Konto gefunden.</div>`;
+  results.dataset.activeIndex = "-1";
+  results.classList.remove("hidden");
+  input.setAttribute("aria-expanded", "true");
+}
+
+function moveAccountPickerHighlight(input, direction) {
+  const results = document.getElementById(input.getAttribute("aria-controls"));
+  const options = [...results.querySelectorAll("[role=option]")];
+  if (!options.length) return;
+  const current = Number(results.dataset.activeIndex ?? -1);
+  const next = Math.max(0, Math.min(options.length - 1, current + direction));
+  results.dataset.activeIndex = String(next);
+  options.forEach((option, index) => {
+    const active = index === next;
+    option.classList.toggle("is-highlighted", active);
+    option.setAttribute("aria-selected", String(active));
+  });
+  input.setAttribute("aria-activedescendant", options[next].id);
+  options[next].scrollIntoView({ block: "nearest" });
+}
+
 function openEntryDialog() {
   document.querySelector("#form-error").textContent = "";
   entryForm.reset();
+  state.counterpartyManuallySelected = false;
   const now = new Date();
   document.querySelector("#entry-date").value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   populateAccountOptions();
@@ -287,6 +444,7 @@ function resetToLogin() {
   state.tenantId = "";
   state.accounts = [];
   state.taxCodes = [];
+  state.paymentMethods = [];
   state.entries = [];
   state.query = "";
   state.accountQuery = "";
@@ -313,6 +471,23 @@ document.querySelector("#login-form").addEventListener("submit", async (event) =
   }
 });
 
+document.querySelector("#account-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const formData = Object.fromEntries(new FormData(event.currentTarget));
+  const error = document.querySelector("#account-form-error");
+  error.textContent = "";
+  try {
+    await apiRequest(`/api/accounts?tenantId=${encodeURIComponent(state.tenantId)}`, {
+      method: "POST",
+      body: JSON.stringify(formData),
+    });
+    document.querySelector("#account-dialog").close();
+    await loadTenantData();
+  } catch (cause) {
+    error.textContent = cause.message;
+  }
+});
+
 document.querySelector("#logout").addEventListener("click", async () => {
   try {
     await apiRequest("/api/logout", { method: "POST", body: "{}" });
@@ -333,6 +508,11 @@ document.querySelector("#tenant-selector").addEventListener("change", async (eve
 });
 
 document.addEventListener("click", (event) => {
+  const accountOption = event.target.closest("[data-account-option]");
+  if (accountOption) {
+    const field = accountOption.dataset.accountField;
+    selectAccount(field, accountOption.dataset.accountOption, field === "entry-counterparty");
+  }
   const pageButton = event.target.closest("[data-page]");
   if (pageButton) setPage(pageButton.dataset.page);
   const accountResult = event.target.closest("[data-command-account]");
@@ -352,6 +532,59 @@ document.addEventListener("click", (event) => {
     commandDialog.close();
     openEntryDialog();
   }
+  if (event.target.closest("[data-action='new-account']")) {
+    document.querySelector("#account-form").reset();
+    document.querySelector("#account-form-error").textContent = "";
+    document.querySelector("#account-dialog").showModal();
+    document.querySelector("#new-account-code").focus();
+  }
+});
+
+document.addEventListener("input", (event) => {
+  const input = event.target.closest("[data-account-search]");
+  if (!input) return;
+  const field = input.dataset.accountSearch;
+  document.getElementById(field).value = "";
+  if (field === "entry-counterparty") {
+    state.counterpartyManuallySelected = false;
+    updateManualCounterpartyState();
+  }
+  renderAccountPicker(field, input.value);
+});
+
+document.addEventListener("focusin", (event) => {
+  const input = event.target.closest("[data-account-search]");
+  if (input) renderAccountPicker(input.dataset.accountSearch, input.value);
+});
+
+document.addEventListener("focusout", (event) => {
+  const input = event.target.closest("[data-account-search]");
+  if (!input) return;
+  const results = document.getElementById(input.getAttribute("aria-controls"));
+  setTimeout(() => {
+    if (!results.contains(document.activeElement)) {
+      results.classList.add("hidden");
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    }
+  }, 120);
+});
+
+pageContent.addEventListener("submit", async (event) => {
+  const form = event.target.closest("[data-payment-method-form]");
+  if (!form) return;
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(form));
+  if (!data.id) delete data.id;
+  try {
+    await apiRequest(`/api/payment-methods?tenantId=${encodeURIComponent(state.tenantId)}`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    await loadTenantData();
+  } catch (error) {
+    form.querySelector(".form-error").textContent = error.message;
+  }
 });
 
 document.querySelectorAll("[data-command-page]").forEach((button) => {
@@ -362,6 +595,9 @@ document.querySelectorAll("[data-command-page]").forEach((button) => {
 });
 
 document.querySelector(".close-dialog").addEventListener("click", () => entryDialog.close());
+document.querySelector("#account-dialog .close-dialog").addEventListener("click", () => {
+  document.querySelector("#account-dialog").close();
+});
 document.querySelector("#open-command").addEventListener("click", () => {
   commandDialog.showModal();
   document.querySelector("#command-input").focus();
@@ -378,8 +614,36 @@ document.querySelector("#command-input").addEventListener("input", (event) => {
     document.querySelectorAll(".command-option").forEach((option) => option.classList.remove("hidden"));
   });
 });
-document.querySelector("#entry-type").addEventListener("change", populateAccountOptions);
+document.querySelector("#entry-payment-method").addEventListener("change", () => {
+  state.counterpartyManuallySelected = false;
+  applyPaymentMethodMapping();
+});
 document.addEventListener("keydown", (event) => {
+  const accountInput = event.target.closest("[data-account-search]");
+  if (accountInput) {
+    const results = document.getElementById(accountInput.getAttribute("aria-controls"));
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (results.classList.contains("hidden")) renderAccountPicker(accountInput.dataset.accountSearch, accountInput.value);
+      moveAccountPickerHighlight(accountInput, event.key === "ArrowDown" ? 1 : -1);
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "Enter" && !results.classList.contains("hidden")) {
+      const activeIndex = Number(results.dataset.activeIndex ?? -1);
+      if (activeIndex >= 0) {
+        const option = results.querySelectorAll("[data-account-option]")[activeIndex];
+        if (option) {
+          selectAccount(accountInput.dataset.accountSearch, option.dataset.accountOption, accountInput.dataset.accountSearch === "entry-counterparty");
+          event.preventDefault();
+          return;
+        }
+      }
+    }
+    if (event.key === "Escape") {
+      results.classList.add("hidden");
+      accountInput.setAttribute("aria-expanded", "false");
+    }
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     if (!commandDialog.open) commandDialog.showModal();
@@ -408,6 +672,10 @@ document.addEventListener("keydown", (event) => {
 entryForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const formData = Object.fromEntries(new FormData(entryForm));
+  if (!formData.accountId || !formData.counterpartyAccountId) {
+    document.querySelector("#form-error").textContent = "Bitte wähle beide Konten aus der Kontenliste.";
+    return;
+  }
   try {
     await apiRequest(`/api/entries?tenantId=${encodeURIComponent(state.tenantId)}`, {
       method: "POST",
@@ -424,6 +692,8 @@ entryForm.addEventListener("submit", async (event) => {
 
 async function restoreSession() {
   try {
+    const runtime = await apiRequest("/api/runtime");
+    state.cloudMode = runtime.mode === "cloud";
     const result = await apiRequest("/api/session");
     state.user = result.user;
     state.tenants = result.tenants;
@@ -432,7 +702,8 @@ async function restoreSession() {
     showApp();
     await loadTenantData();
   } catch {
-    showLogin();
+    if (state.cloudMode) window.location.assign("/auth/sign-in");
+    else showLogin();
   }
 }
 

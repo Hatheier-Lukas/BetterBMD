@@ -1,13 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createJournalEntry, filterJournalEntries, sampleAccounts, sampleTaxCodes } from "../src/ledger.js";
+import {
+  createAccount,
+  createJournalEntry,
+  createPaymentMethod,
+  parseAccountCsv,
+  filterJournalEntries,
+  sampleAccounts,
+  sampleTaxCodes,
+} from "../public/src/ledger.js";
 
 const validInput = {
   date: "2026-12-16",
   description: "  Büromaterial  ",
   bookingType: "purchase",
   accountId: "5000",
-  counterpartyAccountId: "1200",
+  counterpartyAccountId: "2800",
   taxCodeId: "AT20",
   grossAmount: "120,00",
 };
@@ -23,7 +31,7 @@ test("creates balanced purchase postings with net, input tax and gross amounts i
   assert.deepEqual(entry.lines.map(({ accountId, debitCents, creditCents }) => [accountId, debitCents, creditCents]), [
     ["5000", 10000, 0],
     ["2500", 2000, 0],
-    ["1200", 0, 12000],
+    ["2800", 0, 12000],
   ]);
 });
 
@@ -41,7 +49,7 @@ test("creates balanced sales postings and omits the tax line for a zero-rate cod
   assert.deepEqual(sale.lines.map((line) => [line.accountId, line.debitCents, line.creditCents]), [
     ["2000", 11300, 0],
     ["4000", 0, 10000],
-    ["3501", 0, 1300],
+    ["3500", 0, 1300],
   ]);
 
   const zeroRated = createJournalEntry({ ...validInput, taxCodeId: "AT0" });
@@ -50,13 +58,13 @@ test("creates balanced sales postings and omits the tax line for a zero-rate cod
   assert.equal(zeroRated.debitCents, zeroRated.creditCents);
 });
 
-test("rejects malformed entries, invalid tax accounts, wrong account classes and non-cent amounts", () => {
+test("rejects malformed entries, unknown accounts, invalid tax accounts and non-cent amounts", () => {
   for (const input of [
     { ...validInput, description: " " },
     { ...validInput, date: "2026-02-30" },
     { ...validInput, bookingType: "unknown" },
-    { ...validInput, accountId: "4000" },
-    { ...validInput, counterpartyAccountId: "5000" },
+    { ...validInput, accountId: "missing" },
+    { ...validInput, counterpartyAccountId: "missing" },
     { ...validInput, taxCodeId: "UNKNOWN" },
     { ...validInput, grossAmount: "1.001" },
     { ...validInput, grossAmount: "-2" },
@@ -70,6 +78,50 @@ test("rejects malformed entries, invalid tax accounts, wrong account classes and
   assert.throws(() => createJournalEntry(validInput, missingTaxAccount, sampleTaxCodes), /Steuerkonto/);
 });
 
+test("allows a manual counter-account from any account class while keeping the posting balanced", () => {
+  const entry = createJournalEntry({
+    ...validInput,
+    accountId: "1200",
+    counterpartyAccountId: "4000",
+  });
+  assert.equal(entry.debitCents, entry.creditCents);
+  assert.equal(entry.lines.some((line) => line.accountId === "4000"), true);
+});
+
+test("validates tenant-specific account roles and payment mapping fields", () => {
+  assert.deepEqual(createAccount({
+    code: "2100",
+    name: "Kundenforderungen",
+    type: "asset",
+    role: "receivable",
+    group: "Vermögen",
+  }), {
+    id: "2100",
+    name: "Kundenforderungen",
+    type: "asset",
+    accountClass: 2,
+    role: "receivable",
+    group: "Vermögen",
+    isSample: false,
+  });
+  assert.throws(() => createAccount({
+    code: "2101",
+    name: "Forderungen falsch klassifiziert",
+    type: "liability",
+    role: "receivable",
+    group: "Passiva",
+  }), /Aktiva/);
+  assert.deepEqual(createPaymentMethod({
+    label: "Karte",
+    bookingSymbol: "CARD",
+    counterpartyAccountId: "1200",
+  }), {
+    label: "Karte",
+    bookingSymbol: "CARD",
+    counterpartyAccountId: "1200",
+  });
+});
+
 test("filters entries by voucher, description and account name without mutating input", () => {
   const entries = [
     { ...createJournalEntry(validInput), id: "one", voucherNumber: "2026-000001" },
@@ -81,4 +133,25 @@ test("filters entries by voucher, description and account name without mutating 
   assert.deepEqual(filterJournalEntries(entries, "000002").map((entry) => entry.id), ["two"]);
   assert.deepEqual(filterJournalEntries(entries, "Bank", sampleAccounts).map((entry) => entry.id), ["one", "two"]);
   assert.equal(entries.length, 2);
+});
+
+test("loads the supplied chart with preserved account numbers and classes", () => {
+  assert.equal(sampleAccounts.length, 144);
+  assert.deepEqual([...new Set(sampleAccounts.map((account) => account.accountClass))], [0, 1, 2, 3, 4, 5]);
+  assert.equal(sampleAccounts.every((account) => account.id[0] === String(account.accountClass)), true);
+  assert.equal(sampleAccounts.find((account) => account.id === "2000").name,
+    "Lieferforderungen (Forderungen aus Lieferungen und Leistungen Inland, Kundensammelkonto)");
+  assert.equal(sampleAccounts.find((account) => account.id === "2000").role, "receivable");
+  assert.equal(sampleAccounts.find((account) => account.id === "3300").role, "payable");
+  assert.equal(sampleAccounts.some((account) => account.id === "2800" && account.name.startsWith("Bank")), true);
+});
+
+test("parses quoted comma and semicolon CSV account imports and validates the whole batch", () => {
+  const accounts = parseAccountCsv('\uFEFFcode;name;type;role;group\r\n2100;"Forderungen, Inland";asset;receivable;Klasse 2\r\n3301;Lieferanten;liability;payable;Klasse 3\r\n');
+  assert.deepEqual(accounts.map(({ code, name, accountClass }) => [code, name, accountClass]), [
+    ["2100", "Forderungen, Inland", 2],
+    ["3301", "Lieferanten", 3],
+  ]);
+  assert.throws(() => parseAccountCsv("code,name,type\n2100,Duplikat,asset\n2100,Duplikat,asset"), /doppelt/);
+  assert.throws(() => parseAccountCsv('code,name,type\n2100,"Offen,asset'), /nicht geschlossenes/);
 });

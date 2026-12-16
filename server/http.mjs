@@ -7,15 +7,19 @@ import {
   findUserByEmail,
   getSessionUser,
   hasTenantAccess,
+  insertAccount,
+  insertAccounts,
   listAccounts,
   listJournalEntries,
+  listPaymentMethods,
   listTaxCodes,
   listTenants,
+  savePaymentMethod,
 } from "./database.mjs";
-import { LedgerError } from "../src/ledger.js";
+import { LedgerError } from "../public/src/ledger.js";
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const MAX_BODY_BYTES = 16 * 1024;
+const MAX_BODY_BYTES = 1024 * 1024;
 const loginAttempts = new Map();
 
 function json(response, status, value, headers = {}) {
@@ -134,6 +138,11 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret 
       const url = new URL(request.url, `http://${request.headers.host ?? "localhost"}`);
       const token = getSessionToken(request);
 
+      if (request.method === "GET" && url.pathname === "/api/runtime") {
+        json(response, 200, { mode: "local" });
+        return;
+      }
+
       if (url.pathname === "/api/login" && request.method === "POST") {
         requireSameOrigin(request);
         const ip = request.socket.remoteAddress ?? "local";
@@ -192,6 +201,29 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret 
           json(response, 200, { accounts: listAccounts(db, tenantId) });
           return;
         }
+        if (request.method === "POST" && url.pathname === "/api/accounts") {
+          requireSameOrigin(request);
+          const account = insertAccount(db, tenantId, await parseJson(request));
+          json(response, 201, { account });
+          return;
+        }
+        if (request.method === "POST" && url.pathname === "/api/accounts/import") {
+          requireSameOrigin(request);
+          const body = await parseJson(request);
+          const accounts = insertAccounts(db, tenantId, body.accounts);
+          json(response, 201, { accounts });
+          return;
+        }
+        if (request.method === "GET" && url.pathname === "/api/payment-methods") {
+          json(response, 200, { paymentMethods: listPaymentMethods(db, tenantId) });
+          return;
+        }
+        if (request.method === "POST" && url.pathname === "/api/payment-methods") {
+          requireSameOrigin(request);
+          const paymentMethod = savePaymentMethod(db, tenantId, await parseJson(request));
+          json(response, 200, { paymentMethod });
+          return;
+        }
         if (request.method === "GET" && url.pathname === "/api/tax-codes") {
           json(response, 200, { taxCodes: listTaxCodes(db, tenantId) });
           return;
@@ -225,13 +257,20 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret 
         return;
       }
 
-      if (request.method === "GET" && ["/index.html", "/styles.css", "/src/app.js", "/src/ledger.js"].includes(url.pathname)) {
-        const root = new URL("../", import.meta.url);
+      if (request.method === "GET" && [
+        "/index.html",
+        "/styles.css",
+        "/src/app.js",
+        "/src/ledger.js",
+        "/data/kontenplan-hak-at.json",
+      ].includes(url.pathname)) {
+        const root = new URL("../public/", import.meta.url);
         const fileUrl = new URL(`.${url.pathname}`, root);
         const file = await import("node:fs/promises").then((fs) => fs.readFile(fileUrl));
         const contentType = url.pathname.endsWith(".css") ? "text/css; charset=utf-8"
           : url.pathname.endsWith(".js") ? "text/javascript; charset=utf-8"
-            : "text/html; charset=utf-8";
+            : url.pathname.endsWith(".json") ? "application/json; charset=utf-8"
+              : "text/html; charset=utf-8";
         response.writeHead(200, {
           "Content-Type": contentType,
           "Cache-Control": "no-store",
