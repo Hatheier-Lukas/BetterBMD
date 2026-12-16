@@ -50,6 +50,7 @@
           <button class="nav-item is-active" data-page="dashboard" type="button"><span aria-hidden="true">⌂</span> Übersicht</button>
           <button class="nav-item" data-page="journal" type="button"><span aria-hidden="true">▤</span> Journal</button>
           <button class="nav-item" data-page="accounts" type="button"><span aria-hidden="true">▦</span> Konten</button>
+          <button class="nav-item" data-page="payment-methods" type="button"><span aria-hidden="true">↔</span> Zahlungsarten</button>
         </nav>
 
         <div class="sidebar-bottom">
@@ -97,11 +98,47 @@
           <div><label class="field-label" for="entry-tax-code">Steuerkennzeichen</label><select id="entry-tax-code" name="taxCodeId" required></select></div>
         </div>
         <div class="form-row">
-          <div><label class="field-label" id="entry-account-label" for="entry-account">Aufwandskonto</label><select id="entry-account" name="accountId" required></select></div>
-          <div><label class="field-label" for="entry-counterparty">Gegenkonto</label><select id="entry-counterparty" name="counterpartyAccountId" required></select></div>
+          <div><label class="field-label" for="entry-payment-method">Zahlungsart</label><select id="entry-payment-method" name="paymentMethodId" required></select></div>
+          <div><label class="field-label" for="entry-booking-symbol">Buchungssymbol</label><input id="entry-booking-symbol" type="text" readonly aria-readonly="true"></div>
+        </div>
+        <div class="form-row">
+          <div>
+            <label class="field-label" id="entry-account-label" for="entry-account-input">Buchungskonto</label>
+            <div class="account-picker" data-account-picker="entry-account">
+              <input id="entry-account-input" data-account-search="entry-account" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="entry-account-options" autocomplete="off" placeholder="Konto oder Bezeichnung suchen …" required>
+              <input id="entry-account" name="accountId" type="hidden">
+              <div class="account-picker-options hidden" id="entry-account-options" role="listbox"></div>
+            </div>
+          </div>
+          <div>
+            <label class="field-label" for="entry-counterparty-input">Gegenkonto <small id="counterparty-manual-state" class="manual-choice hidden">Manuell gewählt</small></label>
+            <div class="account-picker" data-account-picker="entry-counterparty">
+              <input id="entry-counterparty-input" data-account-search="entry-counterparty" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="entry-counterparty-options" autocomplete="off" placeholder="Konto oder Bezeichnung suchen …" required>
+              <input id="entry-counterparty" name="counterpartyAccountId" type="hidden">
+              <div class="account-picker-options hidden" id="entry-counterparty-options" role="listbox"></div>
+            </div>
+          </div>
         </div>
         <p class="form-error" id="form-error" role="alert"></p>
         <div class="dialog-footer"><span class="balance-note"><span aria-hidden="true">✓</span> Buchung wird transaktional ausgeglichen</span><button class="button button-primary" type="submit">Beleg buchen <span aria-hidden="true">↗</span></button></div>
+      </form>
+    </dialog>
+
+    <dialog class="entry-dialog" id="account-dialog" aria-labelledby="account-title">
+      <form id="account-form">
+        <div class="dialog-heading"><div><span class="eyebrow">STAMMDATEN</span><h2 id="account-title">Konto anlegen</h2></div><button class="close-dialog" type="button" aria-label="Schließen">×</button></div>
+        <p class="dialog-intro">Das Konto wird nur im aktiven Mandanten angelegt.</p>
+        <div class="form-row">
+          <div><label class="field-label" for="new-account-code">Kontonummer</label><input id="new-account-code" name="code" inputmode="numeric" pattern="[0-9]{1,12}" required></div>
+          <div><label class="field-label" for="new-account-type">Kontenklasse</label><select id="new-account-type" name="type" required><option value="asset">Aktiva</option><option value="liability">Passiva</option><option value="income">Ertrag</option><option value="expense">Aufwand</option><option value="tax">Steuer</option></select></div>
+        </div>
+        <label class="field-label" for="new-account-name">Kontoname</label><input id="new-account-name" name="name" maxlength="120" required>
+        <div class="form-row">
+          <div><label class="field-label" for="new-account-group">Kontengruppe</label><input id="new-account-group" name="group" maxlength="80" required></div>
+          <div><label class="field-label" for="new-account-role">Kontoart</label><select id="new-account-role" name="role" required><option value="general">Allgemeines Konto</option><option value="receivable">Forderung (AR)</option><option value="payable">Verbindlichkeit (AP)</option></select></div>
+        </div>
+        <p class="form-error" id="account-form-error" role="alert"></p>
+        <div class="dialog-footer"><span class="balance-note">Mandantenspezifisches Konto</span><button class="button button-primary" type="submit">Konto speichern</button></div>
       </form>
     </dialog>
 

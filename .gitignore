@@ -2,5 +2,10 @@
 .env.*
 !.env.example
 data/
+!public/data/
+public/data/*
+!public/data/kontenplan-hak-at.json
 node_modules/
+.next/
+*.tsbuildinfo
 npm-debug.log*

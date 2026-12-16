@@ -2,15 +2,38 @@ import { createHmac, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { createJournalEntry, filterJournalEntries, LedgerError, sampleAccounts, sampleTaxCodes } from "../src/ledger.js";
+import {
+  createAccount,
+  createAccounts,
+  createJournalEntry,
+  createPaymentMethod,
+  filterJournalEntries,
+  LedgerError,
+  sampleAccounts,
+  samplePaymentMethods,
+  sampleTaxCodes,
+} from "../public/src/ledger.js";
 
 export function openDatabase(path, email) {
   if (path !== ":memory:") mkdirSync(dirname(resolve(path)), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  ensureColumn(db, "accounts", "account_role", "TEXT NOT NULL DEFAULT 'general'");
+  ensureColumn(db, "accounts", "account_class", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "journal_entries", "payment_method_id", "TEXT");
+  ensureColumn(db, "journal_entries", "booking_symbol", "TEXT NOT NULL DEFAULT ''");
   db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf8"));
   seedDatabase(db, email);
   return db;
+}
+
+function ensureColumn(db, table, column, definition) {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+  if (!exists) return;
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((item) => item.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
 }
 
 function seedDatabase(db, email) {
@@ -36,13 +59,44 @@ function seedDatabase(db, email) {
   `);
   const insertAccount = db.prepare(`
     INSERT OR IGNORE INTO accounts
-      (tenant_id, code, name, account_type, group_name, is_sample)
-    VALUES (?, ?, ?, ?, ?, 1)
+      (tenant_id, code, name, account_type, account_class, account_role, group_name, is_sample)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+  const updateSampleAccount = db.prepare(`
+    UPDATE accounts SET name = ?, account_type = ?, account_class = ?, account_role = ?, group_name = ?
+    WHERE tenant_id = ? AND code = ? AND is_sample = 1
+      AND NOT EXISTS (
+        SELECT 1 FROM journal_lines
+        WHERE journal_lines.tenant_id = accounts.tenant_id AND journal_lines.account_code = accounts.code
+      )
+  `);
+  const updateSampleRole = db.prepare(`
+    UPDATE accounts SET account_role = ?
+    WHERE tenant_id = ? AND code = ? AND is_sample = 1 AND account_role = 'general'
+  `);
+  const updateAccountClass = db.prepare(`
+    UPDATE accounts SET account_class = CAST(substr(code, 1, 1) AS INTEGER)
+    WHERE tenant_id = ? AND code GLOB '[0-9]*'
+  `);
+  const insertPaymentMethod = db.prepare(`
+    INSERT OR IGNORE INTO payment_methods
+      (tenant_id, id, label, booking_symbol, counterparty_account_code)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  const updateDefaultPaymentMethod = db.prepare(`
+    UPDATE payment_methods SET booking_symbol = ?, counterparty_account_code = ?
+    WHERE tenant_id = ? AND id = ? AND label = ? AND booking_symbol = ? AND counterparty_account_code = ?
   `);
   const insertTaxCode = db.prepare(`
     INSERT OR IGNORE INTO tax_codes
       (tenant_id, id, label, rate_percent, purchase_tax_account_code, sales_tax_account_code)
     VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const updateDefaultTaxCode = db.prepare(`
+    UPDATE tax_codes
+    SET purchase_tax_account_code = ?, sales_tax_account_code = ?
+    WHERE tenant_id = ? AND id = ? AND label = ?
+      AND purchase_tax_account_code = ? AND sales_tax_account_code = ?
   `);
 
   for (const tenant of tenants) {
@@ -50,7 +104,41 @@ function seedDatabase(db, email) {
     insertMembership.run(tenant.id, userId);
     insertPeriod.run(tenant.id, `FY-${year}`, `${year}-01-01`, `${year}-12-31`);
     for (const account of sampleAccounts) {
-      insertAccount.run(tenant.id, account.id, account.name, account.type, account.group);
+      updateSampleAccount.run(
+        account.name,
+        account.type,
+        account.accountClass,
+        account.role ?? "general",
+        account.group,
+        tenant.id,
+        account.id,
+      );
+      insertAccount.run(
+        tenant.id,
+        account.id,
+        account.name,
+        account.type,
+        account.accountClass,
+        account.role ?? "general",
+        account.group,
+      );
+      if (account.role) updateSampleRole.run(account.role, tenant.id, account.id);
+    }
+    updateAccountClass.run(tenant.id);
+    for (const method of samplePaymentMethods) {
+      insertPaymentMethod.run(tenant.id, method.id, method.label, method.bookingSymbol, method.counterpartyAccountId);
+      const oldCounterpartyAccountId = { cash: "1000", bank: "1200" }[method.id];
+      if (oldCounterpartyAccountId) {
+        updateDefaultPaymentMethod.run(
+          method.bookingSymbol,
+          method.counterpartyAccountId,
+          tenant.id,
+          method.id,
+          method.label,
+          method.bookingSymbol,
+          oldCounterpartyAccountId,
+        );
+      }
     }
     for (const taxCode of sampleTaxCodes) {
       insertTaxCode.run(
@@ -61,6 +149,18 @@ function seedDatabase(db, email) {
         taxCode.purchaseTaxAccountCode,
         taxCode.salesTaxAccountCode,
       );
+      const oldAccounts = { AT13: ["2501", "3501"], AT10: ["2502", "3502"] }[taxCode.id];
+      if (oldAccounts) {
+        updateDefaultTaxCode.run(
+          taxCode.purchaseTaxAccountCode,
+          taxCode.salesTaxAccountCode,
+          tenant.id,
+          taxCode.id,
+          taxCode.label,
+          oldAccounts[0],
+          oldAccounts[1],
+        );
+      }
     }
   }
 }
@@ -83,9 +183,72 @@ export function hasTenantAccess(db, userId, tenantId) {
 
 export function listAccounts(db, tenantId) {
   return db.prepare(`
-    SELECT code AS id, name, account_type AS type, group_name AS "group", is_sample AS isSample
+    SELECT code AS id, name, account_type AS type, account_class AS accountClass,
+      account_role AS role, group_name AS "group", is_sample AS isSample
     FROM accounts WHERE tenant_id = ? ORDER BY code
   `).all(tenantId).map((account) => ({ ...account, isSample: Boolean(account.isSample) }));
+}
+
+export function listPaymentMethods(db, tenantId) {
+  return db.prepare(`
+    SELECT p.id, p.label, p.booking_symbol AS bookingSymbol,
+      p.counterparty_account_code AS counterpartyAccountId, a.name AS counterpartyAccountName
+    FROM payment_methods p
+    JOIN accounts a ON a.tenant_id = p.tenant_id AND a.code = p.counterparty_account_code
+    WHERE p.tenant_id = ? ORDER BY p.label
+  `).all(tenantId);
+}
+
+export function savePaymentMethod(db, tenantId, input) {
+  const method = createPaymentMethod(input);
+  const account = db.prepare("SELECT 1 FROM accounts WHERE tenant_id = ? AND code = ?")
+    .get(tenantId, method.counterpartyAccountId);
+  if (!account) throw new LedgerError("Das Gegenkonto gehört nicht zu diesem Mandanten.");
+  const id = String(input.id ?? "").trim() || randomUUID();
+  if (input.id && !db.prepare("SELECT 1 FROM payment_methods WHERE tenant_id = ? AND id = ?").get(tenantId, id)) {
+    throw new LedgerError("Die Zahlungsart gehört nicht zu diesem Mandanten.");
+  }
+  try {
+    db.prepare(`
+      INSERT INTO payment_methods (tenant_id, id, label, booking_symbol, counterparty_account_code)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(tenant_id, id) DO UPDATE SET
+        label = excluded.label,
+        booking_symbol = excluded.booking_symbol,
+        counterparty_account_code = excluded.counterparty_account_code
+    `).run(tenantId, id, method.label, method.bookingSymbol, method.counterpartyAccountId);
+  } catch (error) {
+    if (String(error.message).includes("UNIQUE constraint failed")) {
+      throw new LedgerError("Diese Zahlungsart gibt es in diesem Mandanten bereits.");
+    }
+    throw error;
+  }
+  return listPaymentMethods(db, tenantId).find((item) => item.id === id);
+}
+
+export function insertAccount(db, tenantId, input) {
+  const account = createAccount(input);
+  if (db.prepare("SELECT 1 FROM accounts WHERE tenant_id = ? AND code = ?").get(tenantId, account.id)) {
+    throw new LedgerError("Diese Kontonummer gibt es in diesem Mandanten bereits.");
+  }
+  db.prepare(`
+    INSERT INTO accounts (tenant_id, code, name, account_type, account_class, account_role, group_name, is_sample)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(tenantId, account.id, account.name, account.type, account.accountClass, account.role, account.group);
+  return { ...account, isSample: false };
+}
+
+export function insertAccounts(db, tenantId, inputs) {
+  const accounts = createAccounts(inputs).map(({ id, ...account }) => ({ ...account, code: id }));
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const saved = accounts.map((account) => insertAccount(db, tenantId, account));
+    db.exec("COMMIT");
+    return saved;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 export function listTaxCodes(db, tenantId) {
@@ -106,6 +269,12 @@ export function createPostedEntry(db, tenantId, userId, input) {
       sales_tax_account_code AS salesTaxAccountCode
     FROM tax_codes WHERE tenant_id = ?
   `).all(tenantId);
+  const paymentMethodId = String(input.paymentMethodId ?? "");
+  const paymentMethod = db.prepare(`
+    SELECT id, booking_symbol AS bookingSymbol
+    FROM payment_methods WHERE tenant_id = ? AND id = ?
+  `).get(tenantId, paymentMethodId);
+  if (!paymentMethod) throw new LedgerError("Bitte wähle eine gültige Zahlungsart.");
   const entry = createJournalEntry(input, accountRows, taxRows);
   const year = Number(entry.date.slice(0, 4));
   const voucherId = randomUUID();
@@ -140,8 +309,8 @@ export function createPostedEntry(db, tenantId, userId, input) {
     db.prepare(`
       INSERT INTO journal_entries
         (tenant_id, id, voucher_id, period_id, description, booking_type,
-         tax_code_id, net_cents, tax_cents, gross_cents)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         payment_method_id, booking_symbol, tax_code_id, net_cents, tax_cents, gross_cents)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       tenantId,
       entryId,
@@ -149,6 +318,8 @@ export function createPostedEntry(db, tenantId, userId, input) {
       period.id,
       entry.description,
       entry.bookingType,
+      paymentMethod.id,
+      paymentMethod.bookingSymbol,
       entry.taxCodeId,
       entry.netCents,
       entry.taxCents,
@@ -175,7 +346,14 @@ export function createPostedEntry(db, tenantId, userId, input) {
     throw error;
   }
 
-  return { ...entry, id: entryId, voucherNumber, periodId: period.id };
+  return {
+    ...entry,
+    id: entryId,
+    voucherNumber,
+    periodId: period.id,
+    paymentMethodId: paymentMethod.id,
+    bookingSymbol: paymentMethod.bookingSymbol,
+  };
 }
 
 export function listJournalEntries(db, tenantId, { query = "", from = "", to = "" } = {}) {
@@ -192,7 +370,8 @@ export function listJournalEntries(db, tenantId, { query = "", from = "", to = "
   const rows = db.prepare(`
     SELECT e.id, e.description, e.booking_type AS bookingType,
       e.net_cents AS netCents, e.tax_cents AS taxCents, e.gross_cents AS grossCents,
-      e.tax_code_id AS taxCodeId, v.voucher_number AS voucherNumber,
+      e.tax_code_id AS taxCodeId, e.payment_method_id AS paymentMethodId,
+      e.booking_symbol AS bookingSymbol, v.voucher_number AS voucherNumber,
       v.booking_date AS date,
       jl.line_number AS lineNumber, jl.account_code AS accountId,
       a.name AS accountName, jl.debit_cents AS debitCents, jl.credit_cents AS creditCents
@@ -214,6 +393,8 @@ export function listJournalEntries(db, tenantId, { query = "", from = "", to = "
         description: row.description,
         bookingType: row.bookingType,
         taxCodeId: row.taxCodeId,
+        paymentMethodId: row.paymentMethodId,
+        bookingSymbol: row.bookingSymbol,
         netCents: row.netCents,
         taxCents: row.taxCents,
         grossCents: row.grossCents,

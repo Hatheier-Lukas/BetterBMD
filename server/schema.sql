@@ -36,10 +36,26 @@ CREATE TABLE IF NOT EXISTS accounts (
   code TEXT NOT NULL,
   name TEXT NOT NULL,
   account_type TEXT NOT NULL CHECK (account_type IN ('asset', 'liability', 'income', 'expense', 'tax')),
+  account_class INTEGER NOT NULL DEFAULT 0 CHECK (account_class BETWEEN 0 AND 9),
+  account_role TEXT NOT NULL DEFAULT 'general' CHECK (account_role IN ('general', 'receivable', 'payable')),
   group_name TEXT NOT NULL,
   is_sample INTEGER NOT NULL DEFAULT 1 CHECK (is_sample IN (0, 1)),
+  CHECK ((account_role != 'receivable' OR account_type = 'asset') AND (account_role != 'payable' OR account_type = 'liability')),
   PRIMARY KEY (tenant_id, code),
   FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+);
+
+CREATE TABLE IF NOT EXISTS payment_methods (
+  tenant_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  booking_symbol TEXT NOT NULL,
+  counterparty_account_code TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, label),
+  CHECK (length(booking_symbol) BETWEEN 1 AND 12),
+  FOREIGN KEY (tenant_id) REFERENCES tenants(id),
+  FOREIGN KEY (tenant_id, counterparty_account_code) REFERENCES accounts(tenant_id, code)
 );
 
 CREATE TABLE IF NOT EXISTS tax_codes (
@@ -87,6 +103,8 @@ CREATE TABLE IF NOT EXISTS journal_entries (
   period_id TEXT NOT NULL,
   description TEXT NOT NULL,
   booking_type TEXT NOT NULL CHECK (booking_type IN ('purchase', 'sale')),
+  payment_method_id TEXT,
+  booking_symbol TEXT NOT NULL DEFAULT '',
   tax_code_id TEXT NOT NULL,
   net_cents INTEGER NOT NULL CHECK (net_cents > 0),
   tax_cents INTEGER NOT NULL CHECK (tax_cents >= 0),
@@ -95,6 +113,7 @@ CREATE TABLE IF NOT EXISTS journal_entries (
   UNIQUE (tenant_id, voucher_id),
   FOREIGN KEY (tenant_id, voucher_id) REFERENCES vouchers(tenant_id, id),
   FOREIGN KEY (tenant_id, period_id) REFERENCES fiscal_periods(tenant_id, id),
+  FOREIGN KEY (tenant_id, payment_method_id) REFERENCES payment_methods(tenant_id, id),
   FOREIGN KEY (tenant_id, tax_code_id) REFERENCES tax_codes(tenant_id, id)
 );
 
@@ -147,4 +166,14 @@ END;
 CREATE TRIGGER IF NOT EXISTS journal_lines_no_delete
 BEFORE DELETE ON journal_lines BEGIN
   SELECT RAISE(ABORT, 'Posted journal lines are immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS journal_entries_payment_method_matches_tenant
+BEFORE INSERT ON journal_entries
+WHEN NEW.payment_method_id IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM payment_methods
+  WHERE tenant_id = NEW.tenant_id AND id = NEW.payment_method_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'Payment method must belong to the same tenant');
 END;
