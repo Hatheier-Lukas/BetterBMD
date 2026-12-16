@@ -9,7 +9,26 @@
     <script type="module" src="./src/app.js"></script>
   </head>
   <body>
-    <div class="app-shell">
+    <main class="login-screen hidden" id="login-screen">
+      <form class="login-card" id="login-form">
+        <a class="brand login-brand" href="/" aria-label="BetterBMD Startseite">
+          <span class="brand-mark" aria-hidden="true">B</span>
+          <span>better<span class="brand-light">bmd</span></span>
+        </a>
+        <span class="eyebrow">LOKALER ENTWICKLUNGSMODUS</span>
+        <h1>Anmelden</h1>
+        <p class="page-subtitle">Melde dich mit dem in deiner lokalen Umgebung eingerichteten Zugang an.</p>
+        <label class="field-label" for="login-email">E-Mail-Adresse</label>
+        <input id="login-email" name="email" type="email" autocomplete="username" required>
+        <label class="field-label" for="login-password">Passwort</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        <p class="form-error" id="login-error" role="alert"></p>
+        <button class="button button-primary login-submit" type="submit">Anmelden</button>
+        <p class="login-note">Lokales Demo-Konto · SQLite · keine Cloud-Verbindung</p>
+      </form>
+    </main>
+
+    <div class="app-shell hidden" id="app-shell">
       <aside class="sidebar" aria-label="Hauptnavigation">
         <a class="brand" href="#dashboard" aria-label="BetterBMD Startseite">
           <span class="brand-mark" aria-hidden="true">B</span>
@@ -17,11 +36,15 @@
         </a>
 
         <div class="workspace-label">ARBEITSBEREICH</div>
-        <button class="workspace-switch" type="button" aria-label="Aktueller Mandant">
-          <span class="workspace-icon" aria-hidden="true">M</span>
-          <span class="workspace-copy"><strong>Musterunternehmen</strong><small>Lokaler Prototyp</small></span>
+        <label class="workspace-switch">
+          <span class="workspace-icon" id="tenant-initial" aria-hidden="true">M</span>
+          <span class="workspace-copy">
+            <span class="workspace-caption">AKTIVER MANDANT</span>
+            <select id="tenant-selector" aria-label="Aktiven Mandanten wechseln"></select>
+            <small>Lokale Beispieldaten</small>
+          </span>
           <span class="chevron" aria-hidden="true">⌄</span>
-        </button>
+        </label>
 
         <nav class="nav-list" aria-label="Bereiche">
           <button class="nav-item is-active" data-page="dashboard" type="button"><span aria-hidden="true">⌂</span> Übersicht</button>
@@ -36,8 +59,8 @@
           </div>
           <div class="profile">
             <span class="avatar" aria-hidden="true">ML</span>
-            <span><strong>Max Leitner</strong><small>Administrator</small></span>
-            <span class="more" aria-hidden="true">···</span>
+            <span class="profile-copy"><strong id="user-name">Lokaler Benutzer</strong><small id="user-email"></small></span>
+            <button class="logout-button" id="logout" type="button">Abmelden</button>
           </div>
         </div>
       </aside>
@@ -62,19 +85,23 @@
           <div><span class="eyebrow">JOURNAL</span><h2 id="entry-title">Neue Buchung</h2></div>
           <button class="icon-button close-dialog" type="button" aria-label="Schließen">×</button>
         </div>
-        <p class="dialog-intro">Erfasse eine ausgeglichene Buchung mit einem Soll- und einem Habenkonto.</p>
+        <p class="dialog-intro">Erfasse einen Ein- oder Ausgangsbeleg. Das Journal erzeugt ausgeglichene Soll-/Haben-Zeilen.</p>
         <label class="field-label" for="entry-description">Buchungstext</label>
         <input id="entry-description" name="description" type="text" maxlength="120" placeholder="z. B. Büromaterial" required>
         <div class="form-row">
           <div><label class="field-label" for="entry-date">Buchungsdatum</label><input id="entry-date" name="date" type="date" required></div>
-          <div><label class="field-label" for="entry-amount">Betrag</label><div class="amount-input"><span>€</span><input id="entry-amount" name="amount" type="number" min="0.01" step="0.01" placeholder="0,00" required></div></div>
+          <div><label class="field-label" for="entry-gross-amount">Bruttobetrag</label><div class="amount-input"><span>€</span><input id="entry-gross-amount" name="grossAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" required></div></div>
         </div>
         <div class="form-row">
-          <div><label class="field-label" for="entry-debit">Sollkonto</label><select id="entry-debit" name="debitAccountId" required></select></div>
-          <div><label class="field-label" for="entry-credit">Habenkonto</label><select id="entry-credit" name="creditAccountId" required></select></div>
+          <div><label class="field-label" for="entry-type">Belegart</label><select id="entry-type" name="bookingType" required><option value="purchase">Eingangsbeleg</option><option value="sale">Ausgangsbeleg</option></select></div>
+          <div><label class="field-label" for="entry-tax-code">Steuerkennzeichen</label><select id="entry-tax-code" name="taxCodeId" required></select></div>
+        </div>
+        <div class="form-row">
+          <div><label class="field-label" id="entry-account-label" for="entry-account">Aufwandskonto</label><select id="entry-account" name="accountId" required></select></div>
+          <div><label class="field-label" for="entry-counterparty">Gegenkonto</label><select id="entry-counterparty" name="counterpartyAccountId" required></select></div>
         </div>
         <p class="form-error" id="form-error" role="alert"></p>
-        <div class="dialog-footer"><span class="balance-note"><span aria-hidden="true">✓</span> Soll und Haben werden ausgeglichen</span><button class="button button-primary" type="submit">Buchung speichern <span aria-hidden="true">↗</span></button></div>
+        <div class="dialog-footer"><span class="balance-note"><span aria-hidden="true">✓</span> Buchung wird transaktional ausgeglichen</span><button class="button button-primary" type="submit">Beleg buchen <span aria-hidden="true">↗</span></button></div>
       </form>
     </dialog>
 
@@ -84,6 +111,7 @@
       <button class="command-option" id="command-new-entry" type="button"><span class="command-option-icon" aria-hidden="true">＋</span><span><strong>Neue Buchung</strong><small>Eine Buchung im Journal erfassen</small></span><kbd>↵</kbd></button>
       <button class="command-option" data-command-page="journal" type="button"><span class="command-option-icon" aria-hidden="true">▤</span><span><strong>Journal öffnen</strong><small>Buchungen ansehen und durchsuchen</small></span><kbd>J</kbd></button>
       <button class="command-option" data-command-page="accounts" type="button"><span class="command-option-icon" aria-hidden="true">▦</span><span><strong>Konten öffnen</strong><small>Kontenplan ansehen</small></span><kbd>K</kbd></button>
+      <div id="command-dynamic" aria-live="polite"></div>
     </dialog>
   </body>
 </html>
