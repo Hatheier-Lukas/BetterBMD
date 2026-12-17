@@ -171,12 +171,12 @@ export function preserveManualCounterparty(currentAccountId, suggestedAccountId,
   return manuallySelected ? currentAccountId : suggestedAccountId;
 }
 
-export function calculateBankBalanceCents(entries, accounts) {
-  const bankAccountCodes = new Set(accounts
-    .filter((account) => account.type === "asset" && /^28\d{2}$/.test(account.id))
+export function calculateCashAndBankBalanceCents(entries, accounts) {
+  const cashAndBankAccountCodes = new Set(accounts
+    .filter((account) => account.type === "asset" && (account.id === "2700" || /^28\d{2}$/.test(account.id)))
     .map((account) => account.id));
   return entries.reduce((balance, entry) => balance + entry.lines.reduce((entryBalance, line) => {
-    if (!bankAccountCodes.has(line.accountId)) return entryBalance;
+    if (!cashAndBankAccountCodes.has(line.accountId)) return entryBalance;
     return entryBalance + line.debitCents - line.creditCents;
   }, 0), 0);
 }

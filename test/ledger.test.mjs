@@ -4,7 +4,7 @@ import {
   createAccount,
   createJournalEntry,
   createPaymentMethod,
-  calculateBankBalanceCents,
+  calculateCashAndBankBalanceCents,
   preserveManualCounterparty,
   parseAccountCsv,
   filterJournalEntries,
@@ -62,7 +62,7 @@ test("creates balanced sales postings and omits the tax line for a zero-rate cod
   assert.equal(zeroRated.debitCents, zeroRated.creditCents);
 });
 
-test("calculates bank balance from debit less credit and excludes cash", () => {
+test("calculates cash and bank balance from debit less credit and excludes unrelated accounts", () => {
   const bankCredit = createJournalEntry(validInput);
   const bankDebit = createJournalEntry({
     ...validInput,
@@ -74,6 +74,12 @@ test("calculates bank balance from debit less credit and excludes cash", () => {
     ...validInput,
     counterpartyAccountId: "2700",
   });
+  const cashDebit = createJournalEntry({
+    ...validInput,
+    bookingType: "sale",
+    accountId: "4000",
+    counterpartyAccountId: "2700",
+  });
   const secondBankAccount = createAccount({
     code: "2899",
     name: "Zusätzliche Bank",
@@ -81,14 +87,18 @@ test("calculates bank balance from debit less credit and excludes cash", () => {
     group: "Klasse 2",
   });
   const extraBankDebit = { lines: [{ accountId: "2899", debitCents: 500, creditCents: 0 }] };
+  const unrelatedDebit = { lines: [{ accountId: "2100", debitCents: 900, creditCents: 0 }] };
   const accounts = [...sampleAccounts, secondBankAccount];
-  const balance = (entries) => calculateBankBalanceCents(entries, accounts);
+  const balance = (entries) => calculateCashAndBankBalanceCents(entries, accounts);
 
   assert.equal(balance([bankDebit]), 12000);
   assert.equal(balance([bankCredit]), -12000);
+  assert.equal(balance([cashDebit]), 12000);
+  assert.equal(balance([cashCredit]), -12000);
   assert.equal(balance([bankDebit, bankCredit]), 0);
-  assert.equal(balance([bankDebit, cashCredit]), 12000);
+  assert.equal(balance([bankDebit, cashCredit]), 0);
   assert.equal(balance([bankDebit, extraBankDebit]), 12500);
+  assert.equal(balance([bankDebit, unrelatedDebit]), 12000);
 });
 
 test("suggests tenant payment counteraccounts by direction and preserves manual override", () => {

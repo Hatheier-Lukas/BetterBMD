@@ -1,5 +1,5 @@
 import {
-  calculateBankBalanceCents,
+  calculateCashAndBankBalanceCents,
   filterJournalEntries,
   parseAccountCsv,
   preserveManualCounterparty,
@@ -160,7 +160,7 @@ function renderTable(entries, compact = false) {
 }
 
 function renderDashboard() {
-  const bankBalanceCents = calculateBankBalanceCents(state.entries, state.accounts);
+  const cashAndBankBalanceCents = calculateCashAndBankBalanceCents(state.entries, state.accounts);
   const newestEntry = sortedEntries()[0];
   pageContent.innerHTML = `
     <div class="page-heading">
@@ -169,7 +169,7 @@ function renderDashboard() {
     </div>
     <div class="metric-grid">
       <article class="metric-card"><div class="metric-top"><span>Buchungen</span><span class="metric-icon" aria-hidden="true">▤</span></div><p class="metric-value">${state.entries.length}</p><p class="metric-detail">Einträge im Journal</p></article>
-      <article class="metric-card"><div class="metric-top"><span>Bankguthaben</span><span class="metric-icon" aria-hidden="true">↗</span></div><p class="metric-value">${formatMoney(bankBalanceCents)}</p><p class="metric-detail">Kontostand · Bankkonten 2800–2899</p></article>
+      <article class="metric-card"><div class="metric-top"><span>Kassa &amp; Bank</span><span class="metric-icon" aria-hidden="true">↗</span></div><p class="metric-value">${formatMoney(cashAndBankBalanceCents)}</p><p class="metric-detail">Kontostand · Kassa 2700 + Bankkonten 2800–2899</p></article>
       <article class="metric-card"><div class="metric-top"><span>Letzter Beleg</span><span class="metric-icon" aria-hidden="true">◷</span></div><p class="metric-value">${newestEntry ? formatDate(newestEntry.date) : "—"}</p><p class="metric-detail">${newestEntry ? escapeHtml(newestEntry.description) : "Noch keine Buchungen erfasst"}</p></article>
     </div>
     <section class="panel">
