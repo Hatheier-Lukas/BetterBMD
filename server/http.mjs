@@ -297,6 +297,7 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret,
         "/index.html",
         "/styles.css",
         "/src/app.js",
+        "/src/assistant-ui.js",
         "/src/ledger.js",
         "/data/kontenplan-hak-at.json",
       ].includes(url.pathname)) {

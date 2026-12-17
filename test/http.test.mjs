@@ -61,8 +61,16 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
   const runtime = await fetch(`${origin}/api/runtime`);
   assert.equal(runtime.status, 200);
   assert.deepEqual(await runtime.json(), { mode: "local" });
-  assert.equal((await fetch(`${origin}/index.html`)).status, 200);
-  assert.equal((await fetch(`${origin}/src/app.js`)).status, 200);
+  const indexResponse = await fetch(`${origin}/index.html`);
+  assert.equal(indexResponse.status, 200);
+  assert.match(await indexResponse.text(), /<script type="module" src="\.\/src\/app\.js"><\/script>/);
+  const appModule = await fetch(`${origin}/src/app.js`);
+  assert.equal(appModule.status, 200);
+  assert.match(await appModule.text(), /from "\.\/assistant-ui\.js"/);
+  const assistantUiModule = await fetch(`${origin}/src/assistant-ui.js`);
+  assert.equal(assistantUiModule.status, 200);
+  assert.match(assistantUiModule.headers.get("content-type"), /javascript/);
+  assert.match(await assistantUiModule.text(), /createAssistantSubmitter/);
   assert.equal((await fetch(`${origin}/src/ledger.js`)).status, 200);
   const chartFile = await fetch(`${origin}/data/kontenplan-hak-at.json`);
   assert.equal(chartFile.status, 200);
