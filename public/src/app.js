@@ -320,6 +320,7 @@ function renderAssistant() {
   const transcript = state.assistantMessages.map((message) => `
     <article class="assistant-message is-${message.role}">
       <span class="assistant-message-role">${message.role === "user" ? "Du" : "BetterBMD"}</span>
+      ${message.source === "gemini" ? `<small class="assistant-source is-gemini">Gemini</small>` : message.source === "fallback" ? `<small class="assistant-source is-fallback">Fallback${message.reason ? ` · ${escapeHtml(message.reason)}` : ""}</small>` : ""}
       <p>${escapeHtml(message.text)}</p>
       ${bookingCard(message.booking ?? message.draft, message.entry?.voucherNumber)}
     </article>`).join("");
@@ -727,6 +728,8 @@ assistantDrawerContent.addEventListener("submit", async (event) => {
         entry: result.entry,
         booking: result.booking,
         draft: result.draft,
+        source: result.source,
+        reason: result.reason,
       });
       if (result.status === "posted") await loadTenantData();
     }

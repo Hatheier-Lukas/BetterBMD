@@ -194,6 +194,9 @@ th.amount-cell { text-align: right; }
 .assistant-message { max-width: min(680px, 92%); padding: 12px 14px; border: 1px solid #edf1ee; border-radius: 9px; background: #fbfcfb; }
 .assistant-message.is-user { justify-self: end; border-color: #e2eee8; background: #f0f7f3; }
 .assistant-message-role { display: block; margin-bottom: 5px; color: #85928b; font-size: 9px; font-weight: 700; }
+.assistant-source { display: inline-block; margin: 0 0 6px; padding: 2px 6px; border-radius: 999px; font-size: 8px; line-height: 1.4; }
+.assistant-source.is-gemini { color: #35674f; background: #eaf4ee; }
+.assistant-source.is-fallback { color: #806132; background: #fbf2df; }
 .assistant-message p, .feedback-row p { margin: 0; color: #46534d; font-size: 11px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .assistant-message > small, .assistant-draft small, .feedback-row small { display: block; margin-top: 7px; color: #85928b; font-size: 9px; }
 .assistant-draft { display: grid; gap: 3px; margin-top: 10px; padding: 9px 10px; border-left: 2px solid #d5a25c; background: #fffaf1; }

@@ -4,6 +4,7 @@ import {
   createPostedEntry,
   createSession,
   deleteSession,
+  getCurrentFiscalYear,
   findUserByEmail,
   getSessionUser,
   hasOpenFiscalPeriod,
@@ -208,6 +209,7 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret,
             accounts: listAccounts(db, tenantId),
             taxCodes: listTaxCodes(db, tenantId),
             paymentMethods: listPaymentMethods(db, tenantId),
+            currentFiscalYear: getCurrentFiscalYear(db, tenantId),
           };
           const result = await processAssistantMessage({
             prompt: body.prompt,

@@ -191,11 +191,13 @@ async function assistantContext(userId: string, tenantId: string) {
     await ensureTenantAccountSeed(tx, tenantId);
     await ensureTenantTaxSeed(tx, tenantId);
     await ensureTenantPaymentSeed(tx, tenantId);
-    const [availableAccounts, availableTaxCodes, availablePaymentMethods] = await Promise.all([
+    const today = new Date().toISOString().slice(0, 10);
+    const [availableAccounts, availableTaxCodes, availablePaymentMethods, currentPeriods] = await Promise.all([
       tx.select({
         id: accounts.code,
         name: accounts.name,
         type: accounts.accountType,
+        accountClass: accounts.accountClass,
         group: accounts.groupName,
         role: accounts.accountRole,
       }).from(accounts).where(eq(accounts.tenantId, tenantId)),
@@ -212,8 +214,19 @@ async function assistantContext(userId: string, tenantId: string) {
         bookingSymbol: paymentMethods.bookingSymbol,
         counterpartyAccountId: paymentMethods.counterpartyAccountCode,
       }).from(paymentMethods).where(eq(paymentMethods.tenantId, tenantId)),
+      tx.select({ startsOn: fiscalPeriods.startsOn }).from(fiscalPeriods).where(and(
+        eq(fiscalPeriods.tenantId, tenantId),
+        lte(fiscalPeriods.startsOn, today),
+        gte(fiscalPeriods.endsOn, today),
+      )).orderBy(desc(fiscalPeriods.startsOn)).limit(1),
     ]);
-    return { accounts: availableAccounts, taxCodes: availableTaxCodes, paymentMethods: availablePaymentMethods };
+    const fiscalYear = Number(currentPeriods[0]?.startsOn.slice(0, 4));
+    return {
+      accounts: availableAccounts,
+      taxCodes: availableTaxCodes,
+      paymentMethods: availablePaymentMethods,
+      currentFiscalYear: Number.isInteger(fiscalYear) ? fiscalYear : new Date().getFullYear(),
+    };
   });
 }
 

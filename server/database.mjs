@@ -196,6 +196,17 @@ export function hasOpenFiscalPeriod(db, tenantId, date) {
   `).get(tenantId, date, date));
 }
 
+export function getCurrentFiscalYear(db, tenantId) {
+  const today = new Date().toISOString().slice(0, 10);
+  const period = db.prepare(`
+    SELECT id, starts_on AS startsOn FROM fiscal_periods
+    WHERE tenant_id = ? AND starts_on <= ? AND ends_on >= ?
+    ORDER BY starts_on DESC LIMIT 1
+  `).get(tenantId, today, today);
+  const year = Number(period?.startsOn?.slice(0, 4) ?? String(period?.id ?? "").match(/\d{4}/)?.[0]);
+  return Number.isInteger(year) && year >= 1900 ? year : new Date().getFullYear();
+}
+
 export function saveFeedbackItem(db, tenantId, userId, rawMessage) {
   if (!hasTenantAccess(db, userId, tenantId)) {
     throw new LedgerError("Mandant nicht gefunden.");
