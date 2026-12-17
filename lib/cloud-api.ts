@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-or
 import type { NodePgTransaction } from "drizzle-orm/node-postgres";
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
+import { AssistantError, generateGeminiResponse, processAssistantMessage } from "@/server/assistant.mjs";
 import {
   LedgerError,
   createAccount,
@@ -24,6 +25,7 @@ import {
   journalLines,
   paymentMethods,
   taxCodes,
+  feedbackItems,
   tenantMemberships,
   tenants,
   voucherSequences,
@@ -182,6 +184,50 @@ async function ensureTenantTaxSeed(tx: AppTransaction, tenantId: string) {
       ));
     }
   }
+}
+
+async function assistantContext(userId: string, tenantId: string) {
+  return withTenantContext(userId, tenantId, async (tx) => {
+    await ensureTenantAccountSeed(tx, tenantId);
+    await ensureTenantTaxSeed(tx, tenantId);
+    await ensureTenantPaymentSeed(tx, tenantId);
+    const today = new Date().toISOString().slice(0, 10);
+    const [availableAccounts, availableTaxCodes, availablePaymentMethods, currentPeriods] = await Promise.all([
+      tx.select({
+        id: accounts.code,
+        name: accounts.name,
+        type: accounts.accountType,
+        accountClass: accounts.accountClass,
+        group: accounts.groupName,
+        role: accounts.accountRole,
+      }).from(accounts).where(eq(accounts.tenantId, tenantId)),
+      tx.select({
+        id: taxCodes.id,
+        label: taxCodes.label,
+        ratePercent: taxCodes.ratePercent,
+        purchaseTaxAccountCode: taxCodes.purchaseTaxAccountCode,
+        salesTaxAccountCode: taxCodes.salesTaxAccountCode,
+      }).from(taxCodes).where(eq(taxCodes.tenantId, tenantId)),
+      tx.select({
+        id: paymentMethods.id,
+        label: paymentMethods.label,
+        bookingSymbol: paymentMethods.bookingSymbol,
+        counterpartyAccountId: paymentMethods.counterpartyAccountCode,
+      }).from(paymentMethods).where(eq(paymentMethods.tenantId, tenantId)),
+      tx.select({ startsOn: fiscalPeriods.startsOn }).from(fiscalPeriods).where(and(
+        eq(fiscalPeriods.tenantId, tenantId),
+        lte(fiscalPeriods.startsOn, today),
+        gte(fiscalPeriods.endsOn, today),
+      )).orderBy(desc(fiscalPeriods.startsOn)).limit(1),
+    ]);
+    const fiscalYear = Number(currentPeriods[0]?.startsOn.slice(0, 4));
+    return {
+      accounts: availableAccounts,
+      taxCodes: availableTaxCodes,
+      paymentMethods: availablePaymentMethods,
+      currentFiscalYear: Number.isInteger(fiscalYear) ? fiscalYear : new Date().getFullYear(),
+    };
+  });
 }
 
 function validateDate(value: string) {
@@ -428,6 +474,68 @@ export async function handleCloudApi(request: NextRequest, resource: string[]) {
       return json(201, { tenant });
     }
     const tenantId = tenantIdFrom(request);
+    if (["assistant", "ai/assistant"].includes(path) && request.method === "POST") {
+      sameOrigin(request);
+      const body = await readJson(request);
+      const context = await assistantContext(user.id, tenantId);
+      const result = await processAssistantMessage({
+        prompt: body.prompt,
+        context,
+        generate: generateGeminiResponse,
+        hasOpenPeriod: async (date: string) => withTenantContext(user.id, tenantId, async (tx) => {
+          const periods = await tx.select({ id: fiscalPeriods.id }).from(fiscalPeriods).where(and(
+            eq(fiscalPeriods.tenantId, tenantId),
+            eq(fiscalPeriods.status, "open"),
+            lte(fiscalPeriods.startsOn, date),
+            gte(fiscalPeriods.endsOn, date),
+          )).limit(1);
+          return periods.length > 0;
+        }),
+        post: (entry: Record<string, unknown>) => createEntry(user.id, tenantId, entry),
+        saveFeedback: async (message: string) => {
+          const feedback = { id: randomUUID(), message };
+          await withTenantContext(user.id, tenantId, async (tx) => tx.insert(feedbackItems).values({
+            ...feedback,
+            tenantId,
+            userId: user.id,
+          }));
+          return feedback;
+        },
+      });
+      return json(200, result);
+    }
+    if (["feedback", "assistant/feedback"].includes(path) && request.method === "POST") {
+      sameOrigin(request);
+      const input = await readJson(request);
+      const message = String(input.message ?? "").trim();
+      if (!message || message.length > 2000) throw new LedgerError("Feedback muss zwischen 1 und 2.000 Zeichen lang sein.");
+      const feedback = { id: randomUUID(), message };
+      await withTenantContext(user.id, tenantId, async (tx) => tx.insert(feedbackItems).values({
+        ...feedback,
+        tenantId,
+        userId: user.id,
+      }));
+      return json(201, { feedback });
+    }
+    if (["feedback", "assistant/feedback"].includes(path) && request.method === "GET") {
+      const feedback = await withTenantContext(user.id, tenantId, async (tx) => {
+        const [membership] = await tx.select({ role: tenantMemberships.role })
+          .from(tenantMemberships).where(and(
+            eq(tenantMemberships.tenantId, tenantId),
+            eq(tenantMemberships.userId, user.id),
+          )).limit(1);
+        if (membership?.role !== "admin") {
+          throw Object.assign(new Error("Nur Mandanten-Admins können Feedback ansehen."), { status: 403 });
+        }
+        return tx.select({
+          id: feedbackItems.id,
+          message: feedbackItems.message,
+          createdAt: feedbackItems.createdAt,
+        }).from(feedbackItems).where(eq(feedbackItems.tenantId, tenantId))
+          .orderBy(desc(feedbackItems.createdAt), desc(feedbackItems.id));
+      });
+      return json(200, { feedback });
+    }
     if (path === "accounts" && request.method === "POST") {
       sameOrigin(request);
       const input = await readJson(request);
@@ -562,7 +670,7 @@ export async function handleCloudApi(request: NextRequest, resource: string[]) {
     return json(404, { error: "Endpunkt nicht gefunden." });
   } catch (error) {
     const databaseError = error as { code?: string; status?: number; message?: string };
-    const status = error instanceof LedgerError ? 400
+    const status = error instanceof LedgerError || error instanceof AssistantError ? Number(databaseError.status) || 400
       : databaseError.code === "23505" ? 409
         : Number(databaseError.status) || 500;
     if (status === 500) console.error(error);

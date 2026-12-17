@@ -28,6 +28,16 @@ export const tenantMemberships = pgTable("tenant_memberships", {
   check("tenant_memberships_role_check", sql`${table.role} in ('admin', 'accountant', 'viewer')`),
 ]);
 
+export const feedbackItems = pgTable("feedback_items", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  message: text("message").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("feedback_items_message_length_check", sql`length(${table.message}) between 1 and 2000`),
+]);
+
 export const fiscalPeriods = pgTable("fiscal_periods", {
   tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   id: text("id").notNull(),

@@ -23,6 +23,14 @@ export function openDatabase(path, email) {
   ensureColumn(db, "journal_entries", "payment_method_id", "TEXT");
   ensureColumn(db, "journal_entries", "booking_symbol", "TEXT NOT NULL DEFAULT ''");
   db.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf8"));
+  const legacyFeedback = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tenant_feedback'").get();
+  if (legacyFeedback) {
+    db.exec(`
+      INSERT OR IGNORE INTO feedback_items (id, tenant_id, user_id, message, created_at)
+      SELECT id, tenant_id, user_id, message, created_at FROM tenant_feedback;
+      DROP TABLE tenant_feedback;
+    `);
+  }
   seedDatabase(db, email);
   return db;
 }
@@ -181,6 +189,51 @@ export function hasTenantAccess(db, userId, tenantId) {
   `).get(userId, tenantId));
 }
 
+export function hasOpenFiscalPeriod(db, tenantId, date) {
+  return Boolean(db.prepare(`
+    SELECT 1 FROM fiscal_periods
+    WHERE tenant_id = ? AND starts_on <= ? AND ends_on >= ? AND status = 'open'
+  `).get(tenantId, date, date));
+}
+
+export function getCurrentFiscalYear(db, tenantId) {
+  const today = new Date().toISOString().slice(0, 10);
+  const period = db.prepare(`
+    SELECT id, starts_on AS startsOn FROM fiscal_periods
+    WHERE tenant_id = ? AND starts_on <= ? AND ends_on >= ?
+    ORDER BY starts_on DESC LIMIT 1
+  `).get(tenantId, today, today);
+  const year = Number(period?.startsOn?.slice(0, 4) ?? String(period?.id ?? "").match(/\d{4}/)?.[0]);
+  return Number.isInteger(year) && year >= 1900 ? year : new Date().getFullYear();
+}
+
+export function saveFeedbackItem(db, tenantId, userId, rawMessage) {
+  if (!hasTenantAccess(db, userId, tenantId)) {
+    throw new LedgerError("Mandant nicht gefunden.");
+  }
+  const message = String(rawMessage ?? "").trim();
+  if (!message || message.length > 2000) throw new LedgerError("Feedback muss zwischen 1 und 2.000 Zeichen lang sein.");
+  const id = randomUUID();
+  db.prepare("INSERT INTO feedback_items (id, tenant_id, user_id, message) VALUES (?, ?, ?, ?)")
+    .run(id, tenantId, userId, message);
+  return { id, message };
+}
+
+export function listFeedbackItems(db, tenantId, userId) {
+  const membership = db.prepare(`
+    SELECT role FROM tenant_memberships WHERE tenant_id = ? AND user_id = ?
+  `).get(tenantId, userId);
+  if (!membership || membership.role !== "admin") {
+    throw Object.assign(new LedgerError("Nur Mandanten-Admins können Feedback ansehen."), { status: 403 });
+  }
+  return db.prepare(`
+    SELECT f.id, f.message, f.created_at AS createdAt
+    FROM feedback_items f
+    WHERE f.tenant_id = ?
+    ORDER BY f.created_at DESC, f.id DESC
+  `).all(tenantId);
+}
+
 export function listAccounts(db, tenantId) {
   return db.prepare(`
     SELECT code AS id, name, account_type AS type, account_class AS accountClass,
@@ -253,7 +306,9 @@ export function insertAccounts(db, tenantId, inputs) {
 
 export function listTaxCodes(db, tenantId) {
   return db.prepare(`
-    SELECT id, label, rate_percent AS ratePercent
+    SELECT id, label, rate_percent AS ratePercent,
+      purchase_tax_account_code AS purchaseTaxAccountCode,
+      sales_tax_account_code AS salesTaxAccountCode
     FROM tax_codes WHERE tenant_id = ? ORDER BY rate_percent DESC
   `).all(tenantId);
 }
