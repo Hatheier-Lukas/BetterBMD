@@ -4,6 +4,7 @@ import {
   createAccount,
   createJournalEntry,
   createPaymentMethod,
+  calculateBankBalanceCents,
   preserveManualCounterparty,
   parseAccountCsv,
   filterJournalEntries,
@@ -59,6 +60,35 @@ test("creates balanced sales postings and omits the tax line for a zero-rate cod
   assert.equal(zeroRated.taxCents, 0);
   assert.equal(zeroRated.lines.length, 2);
   assert.equal(zeroRated.debitCents, zeroRated.creditCents);
+});
+
+test("calculates bank balance from debit less credit and excludes cash", () => {
+  const bankCredit = createJournalEntry(validInput);
+  const bankDebit = createJournalEntry({
+    ...validInput,
+    bookingType: "sale",
+    accountId: "4000",
+    counterpartyAccountId: "2800",
+  });
+  const cashCredit = createJournalEntry({
+    ...validInput,
+    counterpartyAccountId: "2700",
+  });
+  const secondBankAccount = createAccount({
+    code: "2899",
+    name: "Zusätzliche Bank",
+    type: "asset",
+    group: "Klasse 2",
+  });
+  const extraBankDebit = { lines: [{ accountId: "2899", debitCents: 500, creditCents: 0 }] };
+  const accounts = [...sampleAccounts, secondBankAccount];
+  const balance = (entries) => calculateBankBalanceCents(entries, accounts);
+
+  assert.equal(balance([bankDebit]), 12000);
+  assert.equal(balance([bankCredit]), -12000);
+  assert.equal(balance([bankDebit, bankCredit]), 0);
+  assert.equal(balance([bankDebit, cashCredit]), 12000);
+  assert.equal(balance([bankDebit, extraBankDebit]), 12500);
 });
 
 test("suggests tenant payment counteraccounts by direction and preserves manual override", () => {
