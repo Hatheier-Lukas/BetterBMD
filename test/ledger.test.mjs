@@ -213,12 +213,26 @@ test("filters entries by voucher, description and account name without mutating 
   assert.deepEqual(filterJournalEntries(entries, "Miete").map((entry) => entry.id), ["two"]);
   assert.deepEqual(filterJournalEntries(entries, "000002").map((entry) => entry.id), ["two"]);
   assert.deepEqual(filterJournalEntries(entries, "Bank", sampleAccounts).map((entry) => entry.id), ["one", "two"]);
+  assert.deepEqual(filterJournalEntries(entries, "16.12.2026").map((entry) => entry.id), ["one", "two"]);
+  assert.deepEqual(filterJournalEntries(entries, "5000", sampleAccounts).map((entry) => entry.id), ["one"]);
   assert.equal(entries.length, 2);
 });
 
 test("loads the supplied chart with preserved account numbers and classes", () => {
-  assert.equal(sampleAccounts.length, 144);
-  assert.deepEqual([...new Set(sampleAccounts.map((account) => account.accountClass))], [0, 1, 2, 3, 4, 5]);
+  assert.equal(sampleAccounts.length, 150);
+  const expectedExpenses = [
+    ["6700", "Freiwilliger Sozialaufwand", 6],
+    ["7340", "Reise- und Fahrtspesen", 7],
+    ["7380", "Telefon, Internet und Kommunikation", 7],
+    ["7400", "Miet- und Pachtaufwand", 7],
+    ["7600", "Büromaterial und Drucksorten", 7],
+    ["7660", "Werbe- und Repräsentationsaufwand (Bewirtung)", 7],
+  ];
+  for (const [id, name, accountClass] of expectedExpenses) {
+    const account = sampleAccounts.find((item) => item.id === id);
+    assert.deepEqual([account.name, account.accountClass, account.type], [name, accountClass, "expense"]);
+  }
+  assert.deepEqual([...new Set(sampleAccounts.map((account) => account.accountClass))], [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.equal(sampleAccounts.every((account) => account.id[0] === String(account.accountClass)), true);
   assert.equal(sampleAccounts.find((account) => account.id === "2000").name,
     "Lieferforderungen (Forderungen aus Lieferungen und Leistungen Inland, Kundensammelkonto)");

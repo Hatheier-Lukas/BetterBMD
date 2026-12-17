@@ -7,6 +7,8 @@ const accountTypesByClass = {
   3: "liability",
   4: "income",
   5: "expense",
+  6: "expense",
+  7: "expense",
 };
 const taxAccountCodes = new Set(["2500", "3500"]);
 
@@ -330,11 +332,16 @@ export function filterJournalEntries(entries, query, availableAccounts = sampleA
   const normalizedQuery = String(query ?? "").trim().toLocaleLowerCase("de");
   if (!normalizedQuery) return [...entries];
   const accountNames = new Map(availableAccounts.map((account) => [account.id, account.name]));
-  return entries.filter((entry) => [
-    entry.date,
-    entry.voucherNumber,
-    entry.description,
-    entry.bookingType,
-    ...entry.lines.flatMap((line) => [line.accountId, line.accountName, accountNames.get(line.accountId)]),
-  ].some((value) => String(value ?? "").toLocaleLowerCase("de").includes(normalizedQuery)));
+  return entries.filter((entry) => {
+    const [year, month, day] = String(entry.date ?? "").split("-");
+    const localizedDate = year && month && day ? `${day}.${month}.${year}` : "";
+    return [
+      entry.date,
+      localizedDate,
+      entry.voucherNumber,
+      entry.description,
+      entry.bookingType,
+      ...entry.lines.flatMap((line) => [line.accountId, line.accountName, accountNames.get(line.accountId)]),
+    ].some((value) => String(value ?? "").toLocaleLowerCase("de").includes(normalizedQuery));
+  });
 }

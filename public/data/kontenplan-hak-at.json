@@ -718,5 +718,35 @@
     "konto": "5882",
     "klasse": 5,
     "bezeichnung": "Lieferantenskonti auf Wareneinkauf (Materialaufwand) 13 %"
+  },
+  {
+    "konto": "6700",
+    "klasse": 6,
+    "bezeichnung": "Freiwilliger Sozialaufwand"
+  },
+  {
+    "konto": "7340",
+    "klasse": 7,
+    "bezeichnung": "Reise- und Fahrtspesen"
+  },
+  {
+    "konto": "7380",
+    "klasse": 7,
+    "bezeichnung": "Telefon, Internet und Kommunikation"
+  },
+  {
+    "konto": "7400",
+    "klasse": 7,
+    "bezeichnung": "Miet- und Pachtaufwand"
+  },
+  {
+    "konto": "7600",
+    "klasse": 7,
+    "bezeichnung": "Büromaterial und Drucksorten"
+  },
+  {
+    "konto": "7660",
+    "klasse": 7,
+    "bezeichnung": "Werbe- und Repräsentationsaufwand (Bewirtung)"
   }
 ]
