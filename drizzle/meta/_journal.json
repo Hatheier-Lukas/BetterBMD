@@ -36,6 +36,13 @@
       "when": 1797449616725,
       "tag": "0004_rename_tenant_feedback",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797451000000,
+      "tag": "0005_tenant_journal_delete",
+      "breakpoints": true
     }
   ]
 }

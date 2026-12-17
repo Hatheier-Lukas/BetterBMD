@@ -4,6 +4,8 @@ import {
   createPostedEntry,
   createSession,
   deleteSession,
+  deleteTenantAccount,
+  deleteTenantJournal,
   getCurrentFiscalYear,
   findUserByEmail,
   getSessionUser,
@@ -274,6 +276,31 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret,
               to,
             }),
           });
+          return;
+        }
+        if (request.method === "DELETE" && url.pathname === "/api/journal") {
+          requireSameOrigin(request);
+          const body = await parseJson(request);
+          if (body.confirm !== true) {
+            throw Object.assign(new Error("Bitte bestätige das Löschen aller Buchungen."), { status: 400 });
+          }
+          const deleted = deleteTenantJournal(db, tenantId);
+          json(response, 200, { deleted });
+          return;
+        }
+        const accountDeleteMatch = url.pathname.match(/^\/api\/accounts\/([^/]+)$/);
+        if (request.method === "DELETE" && accountDeleteMatch) {
+          requireSameOrigin(request);
+          const accountCode = decodeURIComponent(accountDeleteMatch[1]);
+          if (!/^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$/.test(accountCode)) {
+            throw Object.assign(new Error("Ungültige Kontonummer."), { status: 400 });
+          }
+          const body = await parseJson(request);
+          if (body.confirm !== true) {
+            throw Object.assign(new Error("Bitte bestätige das Löschen des Kontos."), { status: 400 });
+          }
+          deleteTenantAccount(db, tenantId, accountCode);
+          json(response, 200, { deleted: accountCode });
           return;
         }
         if (request.method === "POST" && url.pathname === "/api/entries") {

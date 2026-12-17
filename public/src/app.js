@@ -38,6 +38,8 @@ const state = {
   feedbackEntries: null,
   feedbackError: "",
   journalRequestId: 0,
+  accountMessage: "",
+  settingsMessage: "",
 };
 const submitAssistantPrompt = createAssistantSubmitter(loadTenantData);
 
@@ -230,10 +232,11 @@ function renderAccounts() {
       <button class="button" type="submit">Importieren</button>
       <p id="account-import-status" role="status" aria-live="polite"></p>
     </form>
+    ${state.accountMessage ? `<p class="action-status" role="status">${escapeHtml(state.accountMessage)}</p>` : ""}
     <div class="accounts-grid">${groups.length ? groups.map((group) => {
       const groupAccounts = visibleAccounts.filter((account) => account.group === group);
       return `<section class="account-group"><header class="account-group-header"><span class="account-group-icon" aria-hidden="true">▦</span><div><h2>${escapeHtml(group)}</h2><p>${groupAccounts.length} ${groupAccounts.length === 1 ? "Konto" : "Konten"}</p></div></header>
-        ${groupAccounts.map((account) => `<div class="account-row"><span class="account-number">${escapeHtml(account.id)}</span><span class="account-name">${escapeHtml(account.name)}</span><span class="account-role-pill">${escapeHtml(accountRoleLabels[account.role] ?? "Allgemein")}</span><span class="account-type">${accountTypeLabels[account.type] ?? escapeHtml(account.type)}</span></div>`).join("")}</section>`;
+        ${groupAccounts.map((account) => `<div class="account-row"><span class="account-number">${escapeHtml(account.id)}</span><span class="account-name">${escapeHtml(account.name)}</span><span class="account-role-pill">${escapeHtml(accountRoleLabels[account.role] ?? "Allgemein")}</span><span class="account-type">${accountTypeLabels[account.type] ?? escapeHtml(account.type)}</span><button class="button button-danger-quiet account-delete-button" data-delete-account="${escapeHtml(account.id)}" data-account-name="${escapeHtml(account.name)}" type="button" aria-label="Konto ${escapeHtml(account.id)} löschen">Löschen</button></div>`).join("")}</section>`;
     }).join("") : `<section class="panel table-empty"><strong>Keine Konten gefunden</strong>Ändere den Suchbegriff oder setze den Filter zurück.</section>`}</div>`;
   const search = document.querySelector("#account-search");
   search.addEventListener("input", () => {
@@ -269,7 +272,7 @@ function renderAccounts() {
   });
 }
 
-function renderPaymentMethods() {
+function renderSettings() {
   const accountOptions = state.accounts.map((account) =>
     `<option value="${escapeHtml(account.id)}">${escapeHtml(account.id)} · ${escapeHtml(account.name)}</option>`
   ).join("");
@@ -287,7 +290,7 @@ function renderPaymentMethods() {
     </form>`;
   pageContent.innerHTML = `
     <div class="page-heading">
-      <div><span class="eyebrow">MANDANTENEINSTELLUNGEN</span><h1>Zahlungsarten</h1><p class="page-subtitle">Gegenkonto und Buchungssymbol für ${escapeHtml(activeTenant()?.name ?? "")} festlegen.</p></div>
+      <div><span class="eyebrow">MANDANTENEINSTELLUNGEN</span><h1>Einstellungen</h1><p class="page-subtitle">Zahlungsarten und Datenverwaltung für ${escapeHtml(activeTenant()?.name ?? "")}.</p></div>
     </div>
     <section class="panel">
       <div class="panel-heading"><div><h2>Zahlungsart-Zuordnung</h2><p>Beim Belegerfassen werden diese Werte vorgeschlagen; manuelle Gegenkonten bleiben erhalten.</p></div></div>
@@ -297,6 +300,12 @@ function renderPaymentMethods() {
       </div>
       <div class="panel-heading"><span class="sample-notice">Buchungssymbole sind mandantenspezifische Kürzel, keine normierten ÖEKR-Codes.</span></div>
     </section>`;
+  pageContent.insertAdjacentHTML("beforeend", `
+    <section class="panel danger-zone">
+      <div class="panel-heading"><div><span class="eyebrow">DATENVERWALTUNG</span><h2>Gefahrenzone</h2><p>Diese Aktion entfernt alle Buchungen und Belegnummern dieses Mandanten. Konten, Steuerkennzeichen, Zahlungsarten, Perioden und Nummernkreise bleiben erhalten. Die Aktion kann nicht rückgängig gemacht werden.</p></div></div>
+      ${state.settingsMessage ? `<p class="action-status" role="status">${escapeHtml(state.settingsMessage)}</p>` : ""}
+      <button class="button button-danger" data-delete-journal type="button">Alle Buchungen löschen</button>
+    </section>`);
 }
 
 function bookingCard(booking, voucherNumber = "") {
@@ -397,7 +406,7 @@ function render() {
     dashboard: "Übersicht",
     journal: "Journal",
     accounts: "Konten",
-    "payment-methods": "Zahlungsarten",
+    settings: "Einstellungen",
     assistant: "Assistent",
   }[state.page];
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("is-active", item.dataset.page === state.page));
@@ -405,7 +414,7 @@ function render() {
   else {
     state.journalRequestId += 1;
     if (state.page === "accounts") renderAccounts();
-    else if (state.page === "payment-methods") renderPaymentMethods();
+    else if (state.page === "settings") renderSettings();
     else renderDashboard();
   }
   if (state.assistantOpen) renderAssistant();
@@ -416,7 +425,7 @@ function showPageError(error) {
 }
 
 function setPage(page) {
-  if (!["dashboard", "journal", "accounts", "payment-methods"].includes(page)) return;
+  if (!["dashboard", "journal", "accounts", "settings"].includes(page)) return;
   state.page = page;
   render();
 }
@@ -640,6 +649,8 @@ document.querySelector("#tenant-selector").addEventListener("change", async (eve
   state.tenantId = event.target.value;
   state.query = "";
   state.accountQuery = "";
+  state.accountMessage = "";
+  state.settingsMessage = "";
   state.assistantMessages = [];
   state.feedbackEntries = null;
   state.feedbackError = "";
@@ -735,6 +746,45 @@ pageContent.addEventListener("submit", async (event) => {
     await loadTenantData();
   } catch (error) {
     form.querySelector(".form-error").textContent = error.message;
+  }
+});
+
+pageContent.addEventListener("click", async (event) => {
+  const deleteAccountButton = event.target.closest("[data-delete-account]");
+  if (deleteAccountButton) {
+    const accountCode = deleteAccountButton.dataset.deleteAccount;
+    const accountName = deleteAccountButton.dataset.accountName;
+    if (!window.confirm(`Konto ${accountCode} · ${accountName} wirklich löschen? Nicht verwendete Konten werden entfernt.`)) return;
+    deleteAccountButton.disabled = true;
+    try {
+      await apiRequest(`/api/accounts/${encodeURIComponent(accountCode)}?tenantId=${encodeURIComponent(state.tenantId)}`, {
+        method: "DELETE",
+        body: JSON.stringify({ confirm: true }),
+      });
+      state.accountMessage = `Konto ${accountCode} wurde gelöscht.`;
+      await loadTenantData();
+    } catch (error) {
+      state.accountMessage = error.message;
+      renderAccounts();
+    }
+    return;
+  }
+  if (event.target.closest("[data-delete-journal]")) {
+    const tenantName = activeTenant()?.name ?? "aktiven Mandanten";
+    if (!window.confirm(`Alle Buchungen von „${tenantName}“ unwiderruflich löschen? Konten und Einstellungen bleiben bestehen.`)) return;
+    const button = event.target.closest("[data-delete-journal]");
+    button.disabled = true;
+    try {
+      const result = await apiRequest(`/api/journal?tenantId=${encodeURIComponent(state.tenantId)}`, {
+        method: "DELETE",
+        body: JSON.stringify({ confirm: true }),
+      });
+      state.settingsMessage = `${result.deleted.entries} Buchungen und ${result.deleted.lines} Buchungszeilen wurden gelöscht.`;
+      await loadTenantData();
+    } catch (error) {
+      state.settingsMessage = error.message;
+      renderSettings();
+    }
   }
 });
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, or, sql, type SQL } from "drizzle-orm";
 import type { NodePgTransaction } from "drizzle-orm/node-postgres";
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
@@ -555,6 +555,41 @@ export async function handleCloudApi(request: NextRequest, resource: string[]) {
       });
       return json(201, { account: created });
     }
+    if (path.startsWith("accounts/") && request.method === "DELETE") {
+      sameOrigin(request);
+      const accountCode = decodeURIComponent(path.slice("accounts/".length));
+      if (!/^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$/.test(accountCode)) {
+        throw Object.assign(new Error("Ungültige Kontonummer."), { status: 400 });
+      }
+      const input = await readJson(request);
+      if (input.confirm !== true) {
+        throw Object.assign(new Error("Bitte bestätige das Löschen des Kontos."), { status: 400 });
+      }
+      await withTenantContext(user.id, tenantId, async (tx) => {
+        const [account] = await tx.select({ code: accounts.code }).from(accounts).where(and(
+          eq(accounts.tenantId, tenantId),
+          eq(accounts.code, accountCode),
+        )).limit(1);
+        if (!account) throw Object.assign(new Error("Konto nicht gefunden."), { status: 404 });
+        const [booking] = await tx.select({ journalEntryId: journalLines.journalEntryId }).from(journalLines).where(and(
+          eq(journalLines.tenantId, tenantId),
+          eq(journalLines.accountCode, accountCode),
+        )).limit(1);
+        const [taxMapping] = await tx.select({ id: taxCodes.id }).from(taxCodes).where(and(
+          eq(taxCodes.tenantId, tenantId),
+          or(eq(taxCodes.purchaseTaxAccountCode, accountCode), eq(taxCodes.salesTaxAccountCode, accountCode)),
+        )).limit(1);
+        const [paymentMapping] = await tx.select({ id: paymentMethods.id }).from(paymentMethods).where(and(
+          eq(paymentMethods.tenantId, tenantId),
+          eq(paymentMethods.counterpartyAccountCode, accountCode),
+        )).limit(1);
+        if (booking || taxMapping || paymentMapping) {
+          throw Object.assign(new Error("Konto kann nicht gelöscht werden, da bereits Buchungen oder Zuordnungen bestehen."), { status: 409 });
+        }
+        await tx.delete(accounts).where(and(eq(accounts.tenantId, tenantId), eq(accounts.code, accountCode)));
+      });
+      return json(200, { deleted: accountCode });
+    }
     if (path === "accounts/import" && request.method === "POST") {
       sameOrigin(request);
       const input = await readJson(request);
@@ -660,6 +695,27 @@ export async function handleCloudApi(request: NextRequest, resource: string[]) {
       });
       return json(input.id ? 200 : 201, { paymentMethod: saved });
     }
+    if (path === "journal" && request.method === "DELETE") {
+      sameOrigin(request);
+      const input = await readJson(request);
+      if (input.confirm !== true) {
+        throw Object.assign(new Error("Bitte bestätige das Löschen aller Buchungen."), { status: 400 });
+      }
+      const deleted = await withTenantContext(user.id, tenantId, async (tx) => {
+        await tx.execute(sql`select set_config('app.allow_posted_data_delete', 'on', true)`);
+        const [lineCount] = await tx.select({ total: sql<number>`count(*)::int` })
+          .from(journalLines).where(eq(journalLines.tenantId, tenantId));
+        const [entryCount] = await tx.select({ total: sql<number>`count(*)::int` })
+          .from(journalEntries).where(eq(journalEntries.tenantId, tenantId));
+        const [voucherCount] = await tx.select({ total: sql<number>`count(*)::int` })
+          .from(vouchers).where(eq(vouchers.tenantId, tenantId));
+        await tx.delete(journalLines).where(eq(journalLines.tenantId, tenantId));
+        await tx.delete(journalEntries).where(eq(journalEntries.tenantId, tenantId));
+        await tx.delete(vouchers).where(eq(vouchers.tenantId, tenantId));
+        return { lines: lineCount.total, entries: entryCount.total, vouchers: voucherCount.total };
+      });
+      return json(200, { deleted });
+    }
     if (path === "journal" && request.method === "GET") {
       return json(200, { entries: await listJournal(user.id, tenantId, request) });
     }
@@ -671,13 +727,17 @@ export async function handleCloudApi(request: NextRequest, resource: string[]) {
   } catch (error) {
     const databaseError = error as { code?: string; status?: number; message?: string };
     const status = error instanceof LedgerError || error instanceof AssistantError ? Number(databaseError.status) || 400
-      : databaseError.code === "23505" ? 409
+      : ["23505", "23503"].includes(databaseError.code ?? "") ? 409
         : Number(databaseError.status) || 500;
     if (status === 500) console.error(error);
     const message = status === 500
       ? "Interner Fehler. Bitte Serverprotokoll prüfen."
       : status === 409
-        ? "Eine Kontonummer oder Bezeichnung ist bereits vergeben."
+        ? databaseError.code === "23503"
+          ? "Konto kann nicht gelöscht werden, da bereits Buchungen oder Zuordnungen bestehen."
+          : databaseError.message === "Konto kann nicht gelöscht werden, da bereits Buchungen oder Zuordnungen bestehen."
+            ? databaseError.message
+          : "Eine Kontonummer oder Bezeichnung ist bereits vergeben."
         : databaseError.message;
     return json(status, { error: message });
   }

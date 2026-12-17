@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createPostedEntry,
+  deleteTenantAccount,
+  deleteTenantJournal,
   hasTenantAccess,
   insertAccount,
   insertAccounts,
@@ -90,6 +92,78 @@ test("rejects dates outside an open fiscal period without creating a voucher", (
     grossAmount: "10.00",
   }), /keine offene Buchungsperiode/);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM vouchers").get().count, 0);
+});
+
+test("clears only the requested tenant journal while preserving sequences and immutability", (context) => {
+  const db = openDatabase(":memory:", "local@example.test");
+  context.after(() => db.close());
+  const [firstTenant, secondTenant] = listTenants(db, "local-user");
+  const booking = {
+    date: `${new Date().getFullYear()}-02-10`,
+    description: "Löschtest",
+    bookingType: "purchase",
+    accountId: "5000",
+    counterpartyAccountId: "2800",
+    paymentMethodId: "bank",
+    taxCodeId: "AT20",
+    grossAmount: "12.00",
+  };
+  createPostedEntry(db, firstTenant.id, "local-user", booking);
+  createPostedEntry(db, secondTenant.id, "local-user", booking);
+
+  assert.deepEqual(deleteTenantJournal(db, firstTenant.id), { lines: 3, entries: 1, vouchers: 1 });
+  assert.equal(listJournalEntries(db, firstTenant.id).length, 0);
+  assert.equal(listJournalEntries(db, secondTenant.id).length, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM vouchers WHERE tenant_id = ?").get(firstTenant.id).count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM fiscal_periods WHERE tenant_id = ?").get(firstTenant.id).count, 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE tenant_id = ?").get(firstTenant.id).count, 144);
+
+  const next = createPostedEntry(db, firstTenant.id, "local-user", booking);
+  assert.match(next.voucherNumber, new RegExp(`^${new Date().getFullYear()}-000002$`));
+  assert.throws(() => db.prepare("DELETE FROM journal_entries WHERE tenant_id = ? AND id = ?")
+    .run(firstTenant.id, next.id), /immutable/);
+});
+
+test("deletes only unused accounts and reports all referenced accounts as conflicts", (context) => {
+  const db = openDatabase(":memory:", "local@example.test");
+  context.after(() => db.close());
+  const [firstTenant, secondTenant] = listTenants(db, "local-user");
+  insertAccount(db, firstTenant.id, {
+    code: "2101",
+    name: "Freies Testkonto",
+    type: "asset",
+    group: "Vermögen",
+  });
+  insertAccount(db, secondTenant.id, {
+    code: "2101",
+    name: "Mandantenzweites Konto",
+    type: "asset",
+    group: "Vermögen",
+  });
+  createPostedEntry(db, firstTenant.id, "local-user", {
+    date: `${new Date().getFullYear()}-02-10`,
+    description: "Referenzierte Buchung",
+    bookingType: "purchase",
+    accountId: "5000",
+    counterpartyAccountId: "2800",
+    paymentMethodId: "bank",
+    taxCodeId: "AT20",
+    grossAmount: "12.00",
+  });
+
+  deleteTenantAccount(db, firstTenant.id, "2101");
+  assert.equal(listAccounts(db, firstTenant.id).some((account) => account.id === "2101"), false);
+  assert.equal(listAccounts(db, secondTenant.id).some((account) => account.id === "2101"), true);
+
+  const conflictMessage = "Konto kann nicht gelöscht werden, da bereits Buchungen oder Zuordnungen bestehen.";
+  for (const accountCode of ["5000", "2500", "2700"]) {
+    assert.throws(() => deleteTenantAccount(db, firstTenant.id, accountCode), (error) => {
+      assert.equal(error.status, 409);
+      assert.equal(error.message, conflictMessage);
+      return true;
+    });
+  }
+  assert.equal(listAccounts(db, firstTenant.id).some((account) => account.id === "5000"), true);
 });
 
 test("migrates existing local tenant feedback into feedback_items", (context) => {

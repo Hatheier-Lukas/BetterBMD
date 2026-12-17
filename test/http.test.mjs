@@ -63,7 +63,9 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
   assert.deepEqual(await runtime.json(), { mode: "local" });
   const indexResponse = await fetch(`${origin}/index.html`);
   assert.equal(indexResponse.status, 200);
-  assert.match(await indexResponse.text(), /<script type="module" src="\.\/src\/app\.js"><\/script>/);
+  const indexHtml = await indexResponse.text();
+  assert.match(indexHtml, /<script type="module" src="\.\/src\/app\.js"><\/script>/);
+  assert.match(indexHtml, /data-page="settings"[^>]*>[\s\S]*?Einstellungen/);
   const appModule = await fetch(`${origin}/src/app.js`);
   assert.equal(appModule.status, 200);
   assert.match(await appModule.text(), /from "\.\/assistant-ui\.js"/);
@@ -174,6 +176,77 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
 
   const journal = await fetch(`${origin}/api/journal?tenantId=${session.tenants[1].id}`, { headers });
   assert.deepEqual((await journal.json()).entries, []);
+
+  db.prepare(`
+    INSERT INTO accounts (tenant_id, code, name, account_type, account_class, account_role, group_name, is_sample)
+    VALUES (?, '2101', 'Zweites Testkonto', 'asset', 2, 'general', 'Vermögen', 0)
+  `).run(session.tenants[1].id);
+  const accountDeleteUnconfirmed = await fetch(`${origin}/api/accounts/2101?tenantId=${session.tenants[0].id}`, {
+    method: "DELETE",
+    headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({}),
+  });
+  assert.equal(accountDeleteUnconfirmed.status, 400);
+  const accountDelete = await fetch(`${origin}/api/accounts/2101?tenantId=${session.tenants[0].id}`, {
+    method: "DELETE",
+    headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({ confirm: true }),
+  });
+  assert.equal(accountDelete.status, 200);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE tenant_id = ? AND code = '2101'")
+    .get(session.tenants[0].id).count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE tenant_id = ? AND code = '2101'")
+    .get(session.tenants[1].id).count, 1);
+  const usedAccountDelete = await fetch(`${origin}/api/accounts/5000?tenantId=${session.tenants[0].id}`, {
+    method: "DELETE",
+    headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({ confirm: true }),
+  });
+  assert.equal(usedAccountDelete.status, 409);
+  assert.deepEqual(await usedAccountDelete.json(), {
+    error: "Konto kann nicht gelöscht werden, da bereits Buchungen oder Zuordnungen bestehen.",
+  });
+
+  const otherTenantPost = await fetch(`${origin}/api/entries?tenantId=${session.tenants[1].id}`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({
+      date: `${new Date().getFullYear()}-02-10`,
+      description: "Buchung im anderen Mandanten",
+      bookingType: "purchase",
+      accountId: "5000",
+      counterpartyAccountId: "2800",
+      paymentMethodId: "bank",
+      taxCodeId: "AT20",
+      grossAmount: "12.00",
+    }),
+  });
+  assert.equal(otherTenantPost.status, 201);
+  const journalDeleteUnconfirmed = await fetch(`${origin}/api/journal?tenantId=${session.tenants[0].id}`, {
+    method: "DELETE",
+    headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({}),
+  });
+  assert.equal(journalDeleteUnconfirmed.status, 400);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM journal_entries WHERE tenant_id = ?")
+    .get(session.tenants[0].id).count, 2);
+  const journalDelete = await fetch(`${origin}/api/journal?tenantId=${session.tenants[0].id}`, {
+    method: "DELETE",
+    headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({ confirm: true }),
+  });
+  assert.equal(journalDelete.status, 200);
+  assert.deepEqual((await journalDelete.json()).deleted, { lines: 6, entries: 2, vouchers: 2 });
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM journal_entries WHERE tenant_id = ?")
+    .get(session.tenants[0].id).count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM journal_lines WHERE tenant_id = ?")
+    .get(session.tenants[0].id).count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM vouchers WHERE tenant_id = ?")
+    .get(session.tenants[0].id).count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM journal_entries WHERE tenant_id = ?")
+    .get(session.tenants[1].id).count, 1);
+  assert.throws(() => db.prepare("DELETE FROM journal_entries WHERE tenant_id = ?")
+    .run(session.tenants[1].id), /immutable/);
 
   const logout = await fetch(`${origin}/api/logout`, {
     method: "POST",
