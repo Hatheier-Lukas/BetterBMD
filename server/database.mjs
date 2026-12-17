@@ -242,6 +242,68 @@ export function listAccounts(db, tenantId) {
   `).all(tenantId).map((account) => ({ ...account, isSample: Boolean(account.isSample) }));
 }
 
+export function deleteTenantAccount(db, tenantId, accountCode) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const account = db.prepare("SELECT 1 FROM accounts WHERE tenant_id = ? AND code = ?")
+      .get(tenantId, accountCode);
+    if (!account) throw Object.assign(new LedgerError("Konto nicht gefunden."), { status: 404 });
+
+    const hasBookings = db.prepare(`
+      SELECT 1 FROM journal_lines WHERE tenant_id = ? AND account_code = ? LIMIT 1
+    `).get(tenantId, accountCode);
+    const hasTaxMapping = db.prepare(`
+      SELECT 1 FROM tax_codes WHERE tenant_id = ?
+        AND (purchase_tax_account_code = ? OR sales_tax_account_code = ?) LIMIT 1
+    `).get(tenantId, accountCode, accountCode);
+    const hasPaymentMapping = db.prepare(`
+      SELECT 1 FROM payment_methods WHERE tenant_id = ? AND counterparty_account_code = ? LIMIT 1
+    `).get(tenantId, accountCode);
+    if (hasBookings || hasTaxMapping || hasPaymentMapping) {
+      throw Object.assign(new LedgerError("Konto kann nicht gelöscht werden, da bereits Buchungen oder Zuordnungen bestehen."), { status: 409 });
+    }
+
+    db.prepare("DELETE FROM accounts WHERE tenant_id = ? AND code = ?").run(tenantId, accountCode);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function deleteTenantJournal(db, tenantId) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec(`
+      DROP TRIGGER IF EXISTS journal_lines_no_delete;
+      DROP TRIGGER IF EXISTS journal_entries_no_delete;
+      DROP TRIGGER IF EXISTS vouchers_no_delete;
+    `);
+    const lines = db.prepare("DELETE FROM journal_lines WHERE tenant_id = ?").run(tenantId).changes;
+    const entries = db.prepare("DELETE FROM journal_entries WHERE tenant_id = ?").run(tenantId).changes;
+    const vouchers = db.prepare("DELETE FROM vouchers WHERE tenant_id = ?").run(tenantId).changes;
+    db.exec(`
+      CREATE TRIGGER vouchers_no_delete
+      BEFORE DELETE ON vouchers BEGIN
+        SELECT RAISE(ABORT, 'Posted vouchers are immutable');
+      END;
+      CREATE TRIGGER journal_entries_no_delete
+      BEFORE DELETE ON journal_entries BEGIN
+        SELECT RAISE(ABORT, 'Posted journal entries are immutable');
+      END;
+      CREATE TRIGGER journal_lines_no_delete
+      BEFORE DELETE ON journal_lines BEGIN
+        SELECT RAISE(ABORT, 'Posted journal lines are immutable');
+      END;
+    `);
+    db.exec("COMMIT");
+    return { lines, entries, vouchers };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function listPaymentMethods(db, tenantId) {
   return db.prepare(`
     SELECT p.id, p.label, p.booking_symbol AS bookingSymbol,

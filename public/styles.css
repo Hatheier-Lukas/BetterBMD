@@ -69,6 +69,11 @@ h1 { margin: 8px 0 6px; color: #24312d; font: 700 25px Manrope, sans-serif; lett
 .button-primary:hover { background: var(--green-dark); }
 .button-secondary { border-color: var(--border); color: #53615b; background: #fff; }
 .button-secondary:hover { background: #f7f9f8; }
+.button-danger { border-color: #b94a45; color: #fff; background: #b94a45; }
+.button-danger:hover { background: #9e3e39; }
+.button-danger-quiet { min-height: 27px; padding: 0 8px; border-color: #f0d8d6; color: #a64b46; background: #fff; font-size: 9px; }
+.button-danger-quiet:hover { border-color: #e6b9b6; background: #fff6f5; }
+.button:disabled { cursor: wait; opacity: .65; }
 .button svg { width: 14px; height: 14px; }
 .metric-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 22px; }
 .metric-card { min-height: 111px; padding: 17px 18px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
@@ -120,6 +125,14 @@ th.amount-cell { text-align: right; }
 .account-number { color: #95a19a; font-variant-numeric: tabular-nums; }
 .account-name { flex: 1; color: #4a5751; font-weight: 500; }
 .account-row .account-type { color: #a3ada8; font-size: 9px; }
+.account-delete-button { flex: 0 0 auto; }
+.action-status { margin: 0 0 14px; padding: 10px 13px; border: 1px solid #e4eee8; border-radius: 7px; color: #3c765d; background: #f4f9f6; font-size: 11px; }
+.danger-zone { margin-top: 20px; border-color: #f0d8d6; }
+.danger-zone .panel-heading { border-bottom-color: #f4e7e6; }
+.danger-zone .panel-heading h2 { color: #934843; }
+.danger-zone .panel-heading p { max-width: 720px; color: #8e7775; line-height: 1.6; }
+.danger-zone > .action-status, .danger-zone > .button { margin: 14px 19px 17px; }
+.danger-zone > .action-status + .button { margin-top: 0; }
 .entry-dialog, .command-dialog { width: min(560px, calc(100vw - 32px)); padding: 0; border: 1px solid #e5ebe8; border-radius: 14px; color: var(--ink); background: white; box-shadow: 0 24px 80px #173a2d29; }
 .entry-dialog::backdrop, .command-dialog::backdrop { background: #18322966; backdrop-filter: blur(2px); }
 .entry-dialog form { padding: 25px; }
