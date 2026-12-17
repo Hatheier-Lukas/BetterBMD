@@ -44,11 +44,18 @@ export class LedgerError extends Error {}
  */
 
 function parseAmountCents(value) {
-  const raw = String(value ?? "").trim().replace(",", ".");
-  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(raw)) {
+  const raw = String(value ?? "").trim();
+  const normalized = raw.includes(",")
+    ? (/^(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,2}$/.test(raw)
+      ? raw.replace(/\./g, "").replace(",", ".")
+      : "")
+    : (/^\d{1,3}(?:\.\d{3})+$/.test(raw)
+      ? raw.replace(/\./g, "")
+      : raw);
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(normalized)) {
     throw new LedgerError("Der Bruttobetrag muss ein positiver Euro-Betrag mit höchstens zwei Nachkommastellen sein.");
   }
-  const [whole, fraction = ""] = raw.split(".");
+  const [whole, fraction = ""] = normalized.split(".");
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
   if (!Number.isSafeInteger(cents) || cents < 1) {
     throw new LedgerError("Der Bruttobetrag muss mindestens 0,01 € betragen.");
@@ -131,6 +138,35 @@ export function createJournalEntry(input, availableAccounts = sampleAccounts, av
     creditCents,
     lines,
   };
+}
+
+export function suggestCounterpartyForAccount(account, bookingType, accounts, paymentMethods, selectedPaymentMethodId = "") {
+  if (!account) return null;
+  const accountClass = Number(account.accountClass ?? String(account.id).slice(0, 1));
+  const direction = account.type === "income" || accountClass === 4
+    ? "sale"
+    : account.type === "expense" || accountClass === 5
+      ? "purchase"
+      : bookingType;
+  const selectedMethod = paymentMethods.find((method) => method.id === selectedPaymentMethodId);
+  const selectedMethodId = selectedMethod?.id ?? "";
+  const preferredMethodId = direction === "sale"
+    ? (["cash", "bank"].includes(selectedMethodId) ? selectedMethodId : "receivable")
+    : (["cash", "bank"].includes(selectedMethodId) ? selectedMethodId : "payable");
+  const method = paymentMethods.find((item) => item.id === preferredMethodId) ?? selectedMethod;
+  if (!method) return { bookingType: direction, paymentMethodId: "", counterpartyAccountId: "", bookingSymbol: "" };
+  const counterpartyAccount = accounts.find((item) => item.id === method.counterpartyAccountId);
+  if (!counterpartyAccount) return null;
+  return {
+    bookingType: direction,
+    paymentMethodId: method.id,
+    counterpartyAccountId: counterpartyAccount.id,
+    bookingSymbol: method.bookingSymbol,
+  };
+}
+
+export function preserveManualCounterparty(currentAccountId, suggestedAccountId, manuallySelected) {
+  return manuallySelected ? currentAccountId : suggestedAccountId;
 }
 
 export function createAccount(input) {

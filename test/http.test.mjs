@@ -132,7 +132,11 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
     body: JSON.stringify({ prompt: `Büromaterial, 12,50 EUR, 20 % USt, Bank, 11.02.${new Date().getFullYear()}` }),
   });
   assert.equal(assistantPost.status, 200);
-  assert.equal((await assistantPost.json()).status, "posted");
+  const assistantBooking = await assistantPost.json();
+  assert.equal(assistantBooking.status, "posted");
+  assert.equal(assistantBooking.entry.voucherNumber, `${new Date().getFullYear()}-000002`);
+  assert.equal(assistantBooking.booking.accountId, "5000");
+  assert.equal(assistantBooking.booking.counterpartyAccountId, "2800");
 
   const feedbackPost = await fetch(`${origin}/api/feedback?tenantId=${session.tenants[0].id}`, {
     method: "POST",
