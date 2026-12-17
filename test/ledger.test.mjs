@@ -4,10 +4,13 @@ import {
   createAccount,
   createJournalEntry,
   createPaymentMethod,
+  preserveManualCounterparty,
   parseAccountCsv,
   filterJournalEntries,
   sampleAccounts,
+  samplePaymentMethods,
   sampleTaxCodes,
+  suggestCounterpartyForAccount,
 } from "../public/src/ledger.js";
 
 const validInput = {
@@ -58,6 +61,54 @@ test("creates balanced sales postings and omits the tax line for a zero-rate cod
   assert.equal(zeroRated.debitCents, zeroRated.creditCents);
 });
 
+test("suggests tenant payment counteraccounts by direction and preserves manual override", () => {
+  const cashExpense = suggestCounterpartyForAccount(
+    sampleAccounts.find((account) => account.id === "5410"),
+    "purchase",
+    sampleAccounts,
+    samplePaymentMethods,
+  );
+  assert.deepEqual(cashExpense, {
+    bookingType: "purchase",
+    paymentMethodId: "payable",
+    counterpartyAccountId: "3300",
+    bookingSymbol: "VB",
+  });
+  const cashExpenseMapping = suggestCounterpartyForAccount(
+    sampleAccounts.find((account) => account.id === "5410"),
+    "purchase",
+    sampleAccounts,
+    samplePaymentMethods,
+    "cash",
+  );
+  assert.equal(cashExpenseMapping.counterpartyAccountId, "2700");
+  const bankExpense = suggestCounterpartyForAccount(
+    sampleAccounts.find((account) => account.id === "5410"),
+    "purchase",
+    sampleAccounts,
+    samplePaymentMethods,
+    "bank",
+  );
+  assert.equal(bankExpense.counterpartyAccountId, "2800");
+
+  const sale = suggestCounterpartyForAccount(
+    sampleAccounts.find((account) => account.id === "4000"),
+    "purchase",
+    sampleAccounts,
+    samplePaymentMethods,
+  );
+  assert.equal(sale.bookingType, "sale");
+  assert.equal(sale.paymentMethodId, "receivable");
+  assert.equal(sale.counterpartyAccountId, "2000");
+  assert.equal(preserveManualCounterparty("1200", sale.counterpartyAccountId, true), "1200");
+  assert.equal(preserveManualCounterparty("", sale.counterpartyAccountId, false), "2000");
+});
+
+test("parses Austrian grouped euro amounts for manual and AI bookings", () => {
+  const entry = createJournalEntry({ ...validInput, grossAmount: "1.200,00" });
+  assert.equal(entry.grossCents, 120000);
+});
+
 test("rejects malformed entries, unknown accounts, invalid tax accounts and non-cent amounts", () => {
   for (const input of [
     { ...validInput, description: " " },
@@ -66,7 +117,7 @@ test("rejects malformed entries, unknown accounts, invalid tax accounts and non-
     { ...validInput, accountId: "missing" },
     { ...validInput, counterpartyAccountId: "missing" },
     { ...validInput, taxCodeId: "UNKNOWN" },
-    { ...validInput, grossAmount: "1.001" },
+    { ...validInput, grossAmount: "1,001" },
     { ...validInput, grossAmount: "-2" },
     { ...validInput, grossAmount: "0" },
     { ...validInput, grossAmount: "1e2" },

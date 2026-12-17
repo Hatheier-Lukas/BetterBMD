@@ -1,4 +1,10 @@
-import { filterJournalEntries, parseAccountCsv } from "./ledger.js";
+import {
+  filterJournalEntries,
+  parseAccountCsv,
+  preserveManualCounterparty,
+  suggestCounterpartyForAccount,
+} from "./ledger.js";
+import { assistantPostedConfirmation, createAssistantSubmitter, shouldSubmitAssistantOnEnter } from "./assistant-ui.js";
 
 const appShell = document.querySelector("#app-shell");
 const loginScreen = document.querySelector("#login-screen");
@@ -33,6 +39,7 @@ const state = {
   feedbackError: "",
   journalRequestId: 0,
 };
+const submitAssistantPrompt = createAssistantSubmitter(loadTenantData);
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
@@ -338,7 +345,7 @@ function renderAssistant() {
     </div>
     ${state.assistantMode === "booking" ? `
       <div class="assistant-conversation" id="assistant-conversation" role="log" aria-live="polite">
-        ${transcript || `<article class="assistant-message is-assistant"><span class="assistant-message-role">BetterBMD</span><p>Beschreibe einen Eingangsbeleg in eigenen Worten. Für eine direkte Buchung müssen Datum, Betrag, Konto, Gegenkonto, USt und Buchungstext eindeutig sein. Sonst erstelle ich einen Entwurf und frage nach.</p></article>`}
+        ${transcript || `<article class="assistant-message is-assistant"><span class="assistant-message-role">BetterBMD</span><p>Beschreibe einen Ein- oder Ausgangsbeleg in eigenen Worten. Wenn alle Angaben sicher erkannt und geprüft sind, buche ich direkt; bei fehlenden Angaben erstelle ich einen Entwurf und frage nach. Enter sendet, Shift+Enter fügt eine neue Zeile ein.</p></article>`}
       </div>
       <form class="assistant-form" data-assistant-form>
         <label class="sr-only" for="assistant-prompt">Nachricht an den KI-Assistenten</label>
@@ -438,12 +445,16 @@ function populatePaymentOptions() {
     `<option value="${escapeHtml(method.id)}">${escapeHtml(method.label)}</option>`
   ).join("");
   state.counterpartyManuallySelected = false;
+  const defaultMethodId = document.querySelector("#entry-type").value === "sale" ? "receivable" : "payable";
+  if (state.paymentMethods.some((method) => method.id === defaultMethodId)) select.value = defaultMethodId;
   applyPaymentMethodMapping();
 }
 
 function updateManualCounterpartyState() {
   document.querySelector("#counterparty-manual-state")
     .classList.toggle("hidden", !state.counterpartyManuallySelected);
+  document.querySelector("#counterparty-suggestion-state")
+    .classList.toggle("hidden", state.counterpartyManuallySelected || !document.querySelector("#entry-counterparty").value);
 }
 
 function selectAccount(field, accountId, manual = false) {
@@ -460,6 +471,32 @@ function selectAccount(field, accountId, manual = false) {
   if (field === "entry-counterparty") {
     state.counterpartyManuallySelected = manual;
     updateManualCounterpartyState();
+  } else if (field === "entry-account") {
+    applyAccountSelectionSuggestion(account);
+  }
+}
+
+function applyAccountSelectionSuggestion(account = state.accounts.find((item) => item.id === document.querySelector("#entry-account").value)) {
+  if (!account) return;
+  const methodSelect = document.querySelector("#entry-payment-method");
+  const suggestion = suggestCounterpartyForAccount(
+    account,
+    document.querySelector("#entry-type").value,
+    state.accounts,
+    state.paymentMethods,
+    methodSelect.value,
+  );
+  if (!suggestion) return;
+  document.querySelector("#entry-type").value = suggestion.bookingType;
+  if (suggestion.paymentMethodId) methodSelect.value = suggestion.paymentMethodId;
+  document.querySelector("#entry-booking-symbol").value = suggestion.bookingSymbol;
+  const counterpartyId = preserveManualCounterparty(
+    document.querySelector("#entry-counterparty").value,
+    suggestion.counterpartyAccountId,
+    state.counterpartyManuallySelected,
+  );
+  if (counterpartyId !== document.querySelector("#entry-counterparty").value) {
+    selectAccount("entry-counterparty", counterpartyId);
   }
 }
 
@@ -515,6 +552,7 @@ function openEntryDialog() {
   document.querySelector("#entry-date").value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   populateAccountOptions();
   populateTaxOptions();
+  applyAccountSelectionSuggestion();
   entryDialog.showModal();
   document.querySelector("#entry-description").focus();
 }
@@ -710,29 +748,38 @@ assistantDrawerContent.addEventListener("submit", async (event) => {
   state.assistantBusy = true;
   renderAssistant();
   try {
-    if (state.assistantMode === "feedback") {
-      await apiRequest(`/api/feedback?tenantId=${encodeURIComponent(state.tenantId)}`, {
+    const outcome = await submitAssistantPrompt(prompt, async (normalizedPrompt) => {
+      if (state.assistantMode === "feedback") {
+        await apiRequest(`/api/feedback?tenantId=${encodeURIComponent(state.tenantId)}`, {
+          method: "POST",
+          body: JSON.stringify({ message: normalizedPrompt }),
+        });
+        state.feedbackEntries = null;
+        return { status: "feedback_saved", message: "Danke, dein Feedback wurde für diesen Mandanten gespeichert." };
+      }
+      return apiRequest(`/api/ai/assistant?tenantId=${encodeURIComponent(state.tenantId)}`, {
         method: "POST",
-        body: JSON.stringify({ message: prompt }),
+        body: JSON.stringify({ prompt: normalizedPrompt }),
       });
-      state.feedbackEntries = null;
-      state.assistantMessages.push({ role: "assistant", text: "Danke, dein Feedback wurde für diesen Mandanten gespeichert." });
-    } else {
-      const result = await apiRequest(`/api/ai/assistant?tenantId=${encodeURIComponent(state.tenantId)}`, {
-        method: "POST",
-        body: JSON.stringify({ prompt }),
-      });
-      state.assistantMessages.push({
-        role: "assistant",
-        text: result.message,
-        entry: result.entry,
-        booking: result.booking,
-        draft: result.draft,
-        source: result.source,
-        reason: result.reason,
-      });
-      if (result.status === "posted") await loadTenantData();
-    }
+    });
+    if (!outcome) return;
+    const { result, refreshError } = outcome;
+    const posted = result.status === "posted";
+    const accountName = (id) => {
+      const account = state.accounts.find((item) => item.id === id);
+      return account ? `${account.id} · ${account.name}` : id;
+    };
+    state.assistantMessages.push({
+      role: "assistant",
+      text: posted
+        ? `${assistantPostedConfirmation(result, accountName)}${refreshError ? " Bitte Ansicht neu laden; die Buchung wurde gespeichert." : ""}`
+        : result.message,
+      entry: result.entry,
+      booking: result.booking,
+      draft: result.draft,
+      source: result.source,
+      reason: result.reason,
+    });
   } catch (error) {
     state.assistantMessages.push({ role: "assistant", text: error.message });
   } finally {
@@ -784,6 +831,20 @@ document.querySelector("#command-input").addEventListener("input", (event) => {
 document.querySelector("#entry-payment-method").addEventListener("change", () => {
   state.counterpartyManuallySelected = false;
   applyPaymentMethodMapping();
+});
+document.querySelector("#entry-type").addEventListener("change", () => {
+  const desiredType = document.querySelector("#entry-type").value === "sale" ? "income" : "expense";
+  const selectedAccount = state.accounts.find((account) => account.id === document.querySelector("#entry-account").value);
+  if (!selectedAccount || selectedAccount.type !== desiredType) {
+    const defaultAccount = state.accounts.find((account) => account.type === desiredType);
+    if (defaultAccount) selectAccount("entry-account", defaultAccount.id);
+  }
+  if (!state.counterpartyManuallySelected) applyAccountSelectionSuggestion();
+});
+assistantDrawerContent.addEventListener("keydown", (event) => {
+  if (!event.target.matches("textarea[name='prompt']") || !shouldSubmitAssistantOnEnter(event)) return;
+  event.preventDefault();
+  if (!state.assistantBusy) event.target.form.requestSubmit();
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && state.assistantOpen) {

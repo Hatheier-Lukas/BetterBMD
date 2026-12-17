@@ -138,7 +138,8 @@ th.amount-cell { text-align: right; }
 .account-picker-option:hover, .account-picker-option.is-highlighted { background: #edf5f1; }
 .account-picker-option strong { color: #53806b; font-variant-numeric: tabular-nums; }
 .account-picker-empty { padding: 9px; color: #87958e; font-size: 10px; }
-.manual-choice { float: right; color: #9aa59f; font-size: 9px; font-weight: 500; }
+.manual-choice, .automatic-choice { float: right; color: #9aa59f; font-size: 9px; font-weight: 500; }
+.automatic-choice { color: #789187; }
 .booking-symbol { display: inline-flex; min-width: 24px; justify-content: center; padding: 3px 5px; border-radius: 5px; color: #5d7768; background: #f1f5f2; font-size: 9px; }
 .payment-method-list { display: grid; gap: 10px; padding: 14px; }
 .payment-method-row { display: grid; grid-template-columns: 1fr 100px 1.4fr auto; align-items: end; gap: 12px; padding: 13px; border: 1px solid #edf1ef; border-radius: 8px; }
