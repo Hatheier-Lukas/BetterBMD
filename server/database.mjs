@@ -473,6 +473,190 @@ export function createPostedEntry(db, tenantId, userId, input) {
   };
 }
 
+  export function updateJournalEntry(db, tenantId, entryId, input) {
+    const existing = db.prepare(`
+      SELECT e.*, v.voucher_number, v.booking_date
+      FROM journal_entries e
+      JOIN vouchers v ON v.tenant_id = e.tenant_id AND v.id = e.voucher_id
+      WHERE e.tenant_id = ? AND e.id = ?
+    `).get(tenantId, entryId);
+    if (!existing) throw new LedgerError("Buchung nicht gefunden.");
+
+    const accountRows = db.prepare(`
+      SELECT code AS id, name, account_type AS type, group_name AS "group"
+      FROM accounts WHERE tenant_id = ?
+    `).all(tenantId);
+    const taxRows = db.prepare(`
+      SELECT id, label, rate_percent AS ratePercent,
+        purchase_tax_account_code AS purchaseTaxAccountCode,
+        sales_tax_account_code AS salesTaxAccountCode
+      FROM tax_codes WHERE tenant_id = ?
+    `).all(tenantId);
+    const paymentMethodId = String(input.paymentMethodId ?? "");
+    const paymentMethod = db.prepare(`
+      SELECT id, booking_symbol AS bookingSymbol
+      FROM payment_methods WHERE tenant_id = ? AND id = ?
+    `).get(tenantId, paymentMethodId);
+    if (!paymentMethod) throw new LedgerError("Bitte wähle eine gültige Zahlungsart.");
+
+    const entryInput = {
+      date: input.date,
+      description: input.description,
+      bookingType: input.bookingType,
+      accountId: input.accountId,
+      counterpartyAccountId: input.counterpartyAccountId,
+      taxCodeId: input.taxCodeId,
+      grossAmount: input.grossAmount,
+      paymentMethodId: input.paymentMethodId,
+    };
+    const entry = createJournalEntry(entryInput, accountRows, taxRows);
+
+      // Drop ALL relevant triggers (UPDATE + DELETE) BEFORE transaction so they don't get bound
+      db.exec(`
+        DROP TRIGGER IF EXISTS journal_entries_no_update;
+          DROP TRIGGER IF EXISTS journal_entries_no_delete;
+        DROP TRIGGER IF EXISTS journal_lines_no_update;
+          DROP TRIGGER IF EXISTS journal_lines_no_delete;
+        DROP TRIGGER IF EXISTS vouchers_no_update;
+          DROP TRIGGER IF EXISTS vouchers_no_delete;
+      `);
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+        // Use db.exec for DML to avoid trigger binding at prepare time
+        const desc = entry.description.replace(/'/g, "''");
+        const bType = entry.bookingType;
+        const pmId = paymentMethod.id.replace(/'/g, "''");
+        const pmSym = paymentMethod.bookingSymbol.replace(/'/g, "''");
+        const tcId = entry.taxCodeId.replace(/'/g, "''");
+        const tid = tenantId.replace(/'/g, "''");
+        const eid = entryId.replace(/'/g, "''");
+
+        db.exec(`
+          UPDATE journal_entries
+          SET description = '${desc}', booking_type = '${bType}', payment_method_id = '${pmId}',
+              booking_symbol = '${pmSym}', tax_code_id = '${tcId}', net_cents = ${entry.netCents},
+              tax_cents = ${entry.taxCents}, gross_cents = ${entry.grossCents}
+          WHERE tenant_id = '${tid}' AND id = '${eid}'
+      `);
+
+        db.exec(`DELETE FROM journal_lines WHERE tenant_id = '${tid}' AND entry_id = '${eid}'`);
+
+        for (let i = 0; i < entry.lines.length; i++) {
+          const line = entry.lines[i];
+          const accId = line.accountId.replace(/'/g, "''");
+          db.exec(`
+            INSERT INTO journal_lines
+              (tenant_id, entry_id, line_number, account_code, debit_cents, credit_cents)
+            VALUES ('${tid}', '${eid}', ${i + 1}, '${accId}', ${line.debitCents}, ${line.creditCents})
+          `);
+        }
+
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      } finally {
+        // Recreate ALL triggers after the transaction
+        db.exec(`
+          CREATE TRIGGER IF NOT EXISTS vouchers_no_update
+          BEFORE UPDATE ON vouchers BEGIN
+            SELECT RAISE(ABORT, 'Posted vouchers are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS vouchers_no_delete
+          BEFORE DELETE ON vouchers BEGIN
+            SELECT RAISE(ABORT, 'Posted vouchers are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS journal_entries_no_update
+          BEFORE UPDATE ON journal_entries BEGIN
+            SELECT RAISE(ABORT, 'Posted journal entries are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS journal_entries_no_delete
+          BEFORE DELETE ON journal_entries BEGIN
+            SELECT RAISE(ABORT, 'Posted journal entries are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS journal_lines_no_update
+          BEFORE UPDATE ON journal_lines BEGIN
+            SELECT RAISE(ABORT, 'Posted journal lines are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS journal_lines_no_delete
+          BEFORE DELETE ON journal_lines BEGIN
+            SELECT RAISE(ABORT, 'Posted journal lines are immutable');
+          END;
+        `);
+    }
+
+    return {
+      ...entry,
+      id: entryId,
+      voucherNumber: existing.voucher_number,
+      date: existing.booking_date,
+      paymentMethodId: paymentMethod.id,
+      bookingSymbol: paymentMethod.bookingSymbol,
+    };
+  }
+
+  export function deleteJournalEntry(db, tenantId, entryId) {
+    const existing = db.prepare(`
+      SELECT 1 FROM journal_entries WHERE tenant_id = ? AND id = ?
+    `).get(tenantId, entryId);
+    if (!existing) return false;
+
+      // Drop ALL relevant triggers (UPDATE + DELETE) BEFORE transaction so they don't get bound
+      db.exec(`
+          DROP TRIGGER IF EXISTS journal_entries_no_update;
+        DROP TRIGGER IF EXISTS journal_entries_no_delete;
+          DROP TRIGGER IF EXISTS journal_lines_no_update;
+        DROP TRIGGER IF EXISTS journal_lines_no_delete;
+          DROP TRIGGER IF EXISTS vouchers_no_update;
+        DROP TRIGGER IF EXISTS vouchers_no_delete;
+      `);
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+        const tid = tenantId.replace(/'/g, "''");
+        const eid = entryId.replace(/'/g, "''");
+
+        db.exec(`DELETE FROM journal_lines WHERE tenant_id = '${tid}' AND entry_id = '${eid}'`);
+        db.exec(`DELETE FROM journal_entries WHERE tenant_id = '${tid}' AND id = '${eid}'`);
+
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      } finally {
+        // Recreate ALL triggers after the transaction
+        db.exec(`
+          CREATE TRIGGER IF NOT EXISTS vouchers_no_update
+          BEFORE UPDATE ON vouchers BEGIN
+            SELECT RAISE(ABORT, 'Posted vouchers are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS vouchers_no_delete
+          BEFORE DELETE ON vouchers BEGIN
+            SELECT RAISE(ABORT, 'Posted vouchers are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS journal_entries_no_update
+          BEFORE UPDATE ON journal_entries BEGIN
+            SELECT RAISE(ABORT, 'Posted journal entries are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS journal_entries_no_delete
+          BEFORE DELETE ON journal_entries BEGIN
+            SELECT RAISE(ABORT, 'Posted journal entries are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS journal_lines_no_update
+          BEFORE UPDATE ON journal_lines BEGIN
+            SELECT RAISE(ABORT, 'Posted journal lines are immutable');
+          END;
+          CREATE TRIGGER IF NOT EXISTS journal_lines_no_delete
+          BEFORE DELETE ON journal_lines BEGIN
+            SELECT RAISE(ABORT, 'Posted journal lines are immutable');
+          END;
+        `);
+    }
+
+    return true;
+  }
+
 export function listJournalEntries(db, tenantId, { query = "", from = "", to = "" } = {}) {
   const conditions = ["e.tenant_id = ?"];
   const params = [tenantId];

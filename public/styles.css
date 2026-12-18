@@ -35,10 +35,6 @@ button { cursor: pointer; }
 .nav-item.is-active { color: var(--green-dark); background: #edf5f1; font-weight: 700; }
 .nav-item.is-active > span { color: var(--green); }
 .sidebar-bottom { margin-top: auto; }
-.help-card { display: flex; gap: 10px; padding: 13px 10px; border: 1px solid #e8efeb; border-radius: 10px; background: #f8faf9; }
-.help-icon { flex: 0 0 23px; width: 23px; height: 23px; display: grid; place-items: center; border-radius: 50%; color: var(--green); background: #e9f2ee; font-size: 12px; font-weight: 700; }
-.help-card strong { display: block; margin: 1px 0 4px; font-size: 11px; }
-.help-card p { margin: 0; color: #84918b; font-size: 10px; line-height: 1.55; }
 .profile { display: flex; align-items: center; gap: 9px; margin-top: 16px; padding: 14px 5px 0; border-top: 1px solid var(--border); }
 .avatar, .top-avatar { display: grid; place-items: center; border-radius: 50%; color: #5b6142; background: #edeedc; font-weight: 700; }
 .avatar { width: 30px; height: 30px; font-size: 9px; }
@@ -80,6 +76,8 @@ h1 { margin: 8px 0 6px; color: #24312d; font: 700 25px Manrope, sans-serif; lett
 .metric-top { display: flex; align-items: center; justify-content: space-between; color: #87938d; font-size: 10px; }
 .metric-icon { width: 25px; height: 25px; display: grid; place-items: center; border-radius: 7px; color: #46856e; background: #edf5f1; font-size: 13px; }
 .metric-value { margin: 13px 0 0; color: #293631; font: 700 22px Manrope, sans-serif; letter-spacing: -.7px; }
+.metric-card-negative .metric-value { color: #b94a45; }
+.metric-card-negative .metric-icon { color: #b94a45; background: #fdf0ef; }
 .metric-detail { margin-top: 3px; color: #a0aaa5; font-size: 9px; }
 .panel { overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 17px 19px; border-bottom: 1px solid #eff2f0; }
@@ -95,8 +93,14 @@ tbody tr:hover { background: #fcfdfc; }
 td:first-child { color: #79857f; }
 .entry-description { color: #35423c; font-weight: 600; }
 .account-cell { color: #718078; }
+.account-line { display: block; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-line + .account-line { margin-top: 4px; }
 .amount-cell { color: #394740; font-variant-numeric: tabular-nums; text-align: right; }
 th.amount-cell { text-align: right; }
+.actions-cell { width: 90px; text-align: center; }
+.actions-cell .icon-button { width: 28px; height: 28px; font-size: 16px; }
+.actions-cell .icon-button.delete-entry:hover { background: #fdeaea; color: #b94a45; }
+.actions-cell .icon-button.edit-entry:hover { background: #eaf3ef; color: #237b61; }
 .status-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 20px; color: #458469; background: #edf6f1; font-size: 9px; }
 .status-pill::before { width: 5px; height: 5px; border-radius: 50%; background: #65a586; content: ""; }
 .table-empty { padding: 34px 16px; color: #93a099; text-align: center; font-size: 11px; }
@@ -191,7 +195,7 @@ th.amount-cell { text-align: right; }
 .login-note { margin: 6px 0 0; color: #97a39d; font-size: 10px; text-align: center; }
 .workspace-switch { cursor: default; }
 .workspace-caption { color: #a4afaa; font-size: 8px; font-weight: 700; letter-spacing: .8px; }
-.workspace-copy select { width: 100%; max-width: 154px; padding: 0; overflow: hidden; border: 0; color: #303c38; background: transparent; font-size: 10px; font-weight: 700; text-overflow: ellipsis; }
+.workspace-copy select { width: 100%; max-width: 154px; padding: 0; overflow: hidden; border: 0; color: #303c38; background: transparent; font-size: 10px; font-weight: 700; text-overflow: ellipsis; appearance: none; -webkit-appearance: none; -moz-appearance: none; }
 .workspace-copy select:focus { box-shadow: none; outline: 1px solid #80ae9b; }
 .profile-copy { display: grid; min-width: 0; flex: 1; gap: 3px; overflow: hidden; }
 .profile-copy strong, .profile-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

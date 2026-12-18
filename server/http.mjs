@@ -4,6 +4,7 @@ import {
   createPostedEntry,
   createSession,
   deleteSession,
+  deleteJournalEntry,
   deleteTenantAccount,
   deleteTenantJournal,
   getCurrentFiscalYear,
@@ -21,6 +22,7 @@ import {
   listTenants,
   saveFeedbackItem,
   savePaymentMethod,
+  updateJournalEntry,
 } from "./database.mjs";
 import { LedgerError } from "../public/src/ledger.js";
 import { AssistantError, generateGeminiResponse, processAssistantMessage } from "./assistant.mjs";
@@ -278,6 +280,27 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret,
           });
           return;
         }
+                const journalEntryMatch = url.pathname.match(/^\/api\/journal\/([^/]+)$/);
+                if (journalEntryMatch) {
+                  const entryId = decodeURIComponent(journalEntryMatch[1]);
+                  if (request.method === "PUT") {
+                    requireSameOrigin(request);
+                    const body = await parseJson(request);
+                    const entry = updateJournalEntry(db, tenantId, entryId, body);
+                    json(response, 200, { entry });
+                    return;
+                  }
+                  if (request.method === "DELETE") {
+                    requireSameOrigin(request);
+                    const deleted = deleteJournalEntry(db, tenantId, entryId);
+                    if (!deleted) {
+                      json(response, 404, { error: "Buchung nicht gefunden." });
+                      return;
+                    }
+                    json(response, 200, { deleted: entryId });
+                    return;
+                  }
+                }
         if (request.method === "DELETE" && url.pathname === "/api/journal") {
           requireSameOrigin(request);
           const body = await parseJson(request);

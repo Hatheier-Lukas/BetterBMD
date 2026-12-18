@@ -255,3 +255,276 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
   assert.equal(logout.status, 200);
   assert.equal((await fetch(`${origin}/api/session`, { headers })).status, 401);
 });
+
+  test("edits a single journal entry and recalculates tax lines", async (context) => {
+    const db = openDatabase(":memory:", "edit@example.test");
+    const server = createHttpServer({
+      db,
+      loginEmail: "edit@example.test",
+      loginPassword: "a-strong-local-password",
+      sessionSecret: "a-random-local-session-secret-that-is-long-enough",
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    context.after(() => new Promise((resolve) => server.close(() => { db.close(); resolve(); })));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+
+    const login = await fetch(`${origin}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email: "edit@example.test", password: "a-strong-local-password" }),
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const session = await login.json();
+    const headers = { Cookie: cookie };
+    const tenantId = session.tenants[0].id;
+
+    // Create an initial entry
+    const create = await fetch(`${origin}/api/entries?tenantId=${tenantId}`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        date: `${new Date().getFullYear()}-03-15`,
+        description: "Original Beleg",
+        bookingType: "purchase",
+        accountId: "5000",
+        counterpartyAccountId: "2800",
+        paymentMethodId: "bank",
+        taxCodeId: "AT20",
+        grossAmount: "120,00",
+      }),
+    });
+    assert.equal(create.status, 201);
+    const created = await create.json();
+    const entryId = created.entry.id;
+
+    // Fetch the entry to verify initial state
+    const journal = await fetch(`${origin}/api/journal?tenantId=${tenantId}`, { headers });
+    const entries = (await journal.json()).entries;
+    const originalEntry = entries.find((e) => e.id === entryId);
+    assert.equal(originalEntry.grossCents, 12000);
+    assert.equal(originalEntry.taxCents, 2000);
+    assert.equal(originalEntry.netCents, 10000);
+    assert.equal(originalEntry.description, "Original Beleg");
+
+    // Edit the entry - change amount and description
+    const edit = await fetch(`${origin}/api/journal/${entryId}?tenantId=${tenantId}`, {
+      method: "PUT",
+      headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        date: `${new Date().getFullYear()}-03-15`,
+        description: "Geänderter Beleg",
+        bookingType: "purchase",
+        accountId: "5000",
+        counterpartyAccountId: "2800",
+        paymentMethodId: "bank",
+        taxCodeId: "AT20",
+        grossAmount: "240,00",
+      }),
+    });
+    assert.equal(edit.status, 200);
+    const edited = await edit.json();
+    assert.equal(edited.entry.grossCents, 24000);
+    assert.equal(edited.entry.taxCents, 4000); // 20% of 20000 = 4000
+    assert.equal(edited.entry.netCents, 20000);
+    assert.equal(edited.entry.description, "Geänderter Beleg");
+
+    // Verify the entry was updated in the journal
+    const journalAfter = await fetch(`${origin}/api/journal?tenantId=${tenantId}`, { headers });
+    const entriesAfter = (await journalAfter.json()).entries;
+    const updatedEntry = entriesAfter.find((e) => e.id === entryId);
+    assert.equal(updatedEntry.grossCents, 24000);
+    assert.equal(updatedEntry.taxCents, 4000);
+    assert.equal(updatedEntry.netCents, 20000);
+    assert.equal(updatedEntry.description, "Geänderter Beleg");
+
+    // Verify the lines are balanced
+    const debitCents = updatedEntry.lines.reduce((sum, line) => sum + line.debitCents, 0);
+    const creditCents = updatedEntry.lines.reduce((sum, line) => sum + line.creditCents, 0);
+    assert.equal(debitCents, creditCents);
+
+    // Test editing a sale entry
+    const saleCreate = await fetch(`${origin}/api/entries?tenantId=${tenantId}`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        date: `${new Date().getFullYear()}-03-16`,
+        description: "Verkauf",
+        bookingType: "sale",
+        accountId: "4000",
+        counterpartyAccountId: "2000",
+        paymentMethodId: "receivable",
+        taxCodeId: "AT20",
+        grossAmount: "120,00",
+      }),
+    });
+    assert.equal(saleCreate.status, 201);
+    const saleCreated = await saleCreate.json();
+    const saleEntryId = saleCreated.entry.id;
+
+    // Edit the sale entry
+    const saleEdit = await fetch(`${origin}/api/journal/${saleEntryId}?tenantId=${tenantId}`, {
+      method: "PUT",
+      headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        date: `${new Date().getFullYear()}-03-16`,
+        description: "Verkauf geändert",
+        bookingType: "sale",
+        accountId: "4000",
+        counterpartyAccountId: "2000",
+        paymentMethodId: "receivable",
+        taxCodeId: "AT20",
+        grossAmount: "240,00",
+      }),
+    });
+    assert.equal(saleEdit.status, 200);
+    const saleEdited = await saleEdit.json();
+    assert.equal(saleEdited.entry.grossCents, 24000);
+    assert.equal(saleEdited.entry.taxCents, 4000);
+    assert.equal(saleEdited.entry.netCents, 20000);
+
+    // Verify sale lines are balanced
+    const saleDebit = saleEdited.entry.lines.reduce((sum, line) => sum + line.debitCents, 0);
+    const saleCredit = saleEdited.entry.lines.reduce((sum, line) => sum + line.creditCents, 0);
+    assert.equal(saleDebit, saleCredit);
+  });
+
+  test("deletes a single journal entry and preserves others", async (context) => {
+    const db = openDatabase(":memory:", "delete@example.test");
+    const server = createHttpServer({
+      db,
+      loginEmail: "delete@example.test",
+      loginPassword: "a-strong-local-password",
+      sessionSecret: "a-random-local-session-secret-that-is-long-enough",
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    context.after(() => new Promise((resolve) => server.close(() => { db.close(); resolve(); })));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+
+    const login = await fetch(`${origin}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email: "delete@example.test", password: "a-strong-local-password" }),
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const session = await login.json();
+    const headers = { Cookie: cookie };
+    const tenantId = session.tenants[0].id;
+
+    // Create three entries
+    const entriesToCreate = [
+      { description: "Beleg 1", grossAmount: "100,00" },
+      { description: "Beleg 2", grossAmount: "200,00" },
+      { description: "Beleg 3", grossAmount: "300,00" },
+    ];
+    const createdIds = [];
+    for (const entryData of entriesToCreate) {
+      const create = await fetch(`${origin}/api/entries?tenantId=${tenantId}`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({
+          date: `${new Date().getFullYear()}-04-01`,
+          ...entryData,
+          bookingType: "purchase",
+          accountId: "5000",
+          counterpartyAccountId: "2800",
+          paymentMethodId: "bank",
+          taxCodeId: "AT20",
+        }),
+      });
+      assert.equal(create.status, 201);
+      const created = await create.json();
+      createdIds.push(created.entry.id);
+    }
+
+    // Verify all three entries exist
+    const journalBefore = await fetch(`${origin}/api/journal?tenantId=${tenantId}`, { headers });
+    const entriesBefore = (await journalBefore.json()).entries;
+    assert.equal(entriesBefore.length, 3);
+
+    // Delete the middle entry
+    const entryToDelete = createdIds[1];
+    const del = await fetch(`${origin}/api/journal/${entryToDelete}?tenantId=${tenantId}`, {
+      method: "DELETE",
+      headers: { ...headers, Origin: origin },
+    });
+    assert.equal(del.status, 200);
+
+    // Verify only two entries remain
+    const journalAfter = await fetch(`${origin}/api/journal?tenantId=${tenantId}`, { headers });
+    const entriesAfter = (await journalAfter.json()).entries;
+    console.log("Entries after delete:", entriesAfter.map(e => ({ id: e.id, desc: e.description })));
+    console.log("Entries after length:", entriesAfter.length);
+    assert.equal(entriesAfter.length, 2);
+    const remainingDescriptions = entriesAfter.map((e) => e.description).sort();
+    assert.deepEqual(remainingDescriptions, ["Beleg 1", "Beleg 3"]);
+
+    // Verify the deleted entry is gone
+    assert.equal(entriesAfter.find((e) => e.id === entryToDelete), undefined);
+
+    // Verify database counts
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM journal_entries WHERE tenant_id = ?").get(tenantId).count, 2);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM journal_lines WHERE tenant_id = ?").get(tenantId).count, 6); // 2 entries × 3 lines each
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM vouchers WHERE tenant_id = ?").get(tenantId).count, 3); // vouchers are immutable, not deleted with entries
+  });
+
+  test("returns 404 when deleting non-existent or foreign tenant entry", async (context) => {
+    const db = openDatabase(":memory:", "delete404@example.test");
+    const server = createHttpServer({
+      db,
+      loginEmail: "delete404@example.test",
+      loginPassword: "a-strong-local-password",
+      sessionSecret: "a-random-local-session-secret-that-is-long-enough",
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    context.after(() => new Promise((resolve) => server.close(() => { db.close(); resolve(); })));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+
+    const login = await fetch(`${origin}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ email: "delete404@example.test", password: "a-strong-local-password" }),
+    });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    const session = await login.json();
+    const headers = { Cookie: cookie };
+    const tenantId = session.tenants[0].id;
+
+    // Try to delete non-existent entry
+    const nonExistent = await fetch(`${origin}/api/journal/non-existent-id?tenantId=${tenantId}`, {
+      method: "DELETE",
+      headers: { ...headers, Origin: origin },
+    });
+    assert.equal(nonExistent.status, 404);
+    assert.deepEqual(await nonExistent.json(), { error: "Buchung nicht gefunden." });
+
+    // Create an entry in tenant 0
+    const create = await fetch(`${origin}/api/entries?tenantId=${tenantId}`, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({
+        date: `${new Date().getFullYear()}-05-01`,
+        description: "Test",
+        bookingType: "purchase",
+        accountId: "5000",
+        counterpartyAccountId: "2800",
+        paymentMethodId: "bank",
+        taxCodeId: "AT20",
+        grossAmount: "100,00",
+      }),
+    });
+    assert.equal(create.status, 201);
+
+    // Try to delete with tenant 1 (which has no entries)
+    const tenant1Id = session.tenants[1].id;
+    const crossTenant = await fetch(`${origin}/api/journal/any-id?tenantId=${tenant1Id}`, {
+      method: "DELETE",
+      headers: { ...headers, Origin: origin },
+    });
+    assert.equal(crossTenant.status, 404);
+  });
