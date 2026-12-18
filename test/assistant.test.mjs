@@ -141,6 +141,83 @@ test("does not include the server credential in the Gemini request or result", a
   assert.match(request.config.systemInstruction, /default to the tenant's AT20 code/);
 });
 
+test("sends a validated receipt as Gemini inline data and can post only a complete image extraction", async () => {
+  const image = { mimeType: "application/pdf", data: Buffer.from("%PDF-1.7\n").toString("base64") };
+  let request;
+  const client = {
+    models: {
+      generateContent: async (value) => {
+        request = value;
+        return { text: JSON.stringify(ready) };
+      },
+    },
+  };
+  await generateGeminiResponse({ prompt: "", context, image, client });
+  assert.equal(request.contents[0].parts[1].inlineData.mimeType, "application/pdf");
+  assert.equal(request.contents[0].parts[1].inlineData.data, image.data);
+  assert.match(request.config.systemInstruction, /image or PDF is attached/);
+
+  let posted = false;
+  const result = await processAssistantMessage({
+    prompt: "",
+    image,
+    context,
+    generate: async () => ready,
+    hasOpenPeriod: async () => true,
+    post: async () => {
+      posted = true;
+      return { voucherNumber: "2026-000001" };
+    },
+    logger: () => {},
+  });
+  assert.equal(result.status, "posted");
+  assert.equal(posted, true);
+
+  let postedUnclearImage = false;
+  const draft = await processAssistantMessage({
+    prompt: "",
+    image,
+    context,
+    generate: async () => ({ ...ready, status: "clarification", ambiguities: ["Steuersatz nicht lesbar"] }),
+    hasOpenPeriod: async () => true,
+    post: async () => {
+      postedUnclearImage = true;
+      return {};
+    },
+    logger: () => {},
+  });
+  assert.equal(draft.status, "draft");
+  assert.equal(postedUnclearImage, false);
+});
+
+test("sends receipt inline data through the Gemini SDK using mocked fetch", async (t) => {
+  const previousKey = process.env.GEMINI_API_KEY;
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+  });
+  process.env.GEMINI_API_KEY = "unit-test-placeholder-not-a-credential";
+  const image = { mimeType: "image/png", data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64") };
+  let requestBody;
+  const result = await generateGeminiResponse({
+    prompt: "Bitte lies den Beleg.",
+    context,
+    image,
+    fetchImpl: async (request, init) => {
+      requestBody = request instanceof Request
+        ? await request.clone().json()
+        : JSON.parse(init.body);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(ready) }] } }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    },
+  });
+  assert.deepEqual(JSON.parse(result), ready);
+  assert.equal(requestBody.contents[0].parts[1].inlineData.mimeType, "image/png");
+  assert.equal(requestBody.contents[0].parts[1].inlineData.data, image.data);
+  assert.equal(requestBody.generationConfig.responseMimeType, "application/json");
+});
+
 test("uses deterministic tenant-data fallback when Gemini is unavailable", async () => {
   const fallbackPrompt = `Büromaterial, Konto 5000, 12,50 EUR, 20 % USt, Bank, 11.02.${year}`;
   const extracted = fallbackAssistantResponse(fallbackPrompt, context);

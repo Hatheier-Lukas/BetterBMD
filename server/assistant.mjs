@@ -50,6 +50,7 @@ const baseSystemInstruction = [
   "Use only payment-method IDs present in tenant_context. If the date omits a year, infer the currentFiscalYear supplied in tenant_context. Use a concise, clean booking description naming the purchased/sold item, not the entire user sentence.",
   "Use only a tenant tax code from the list. When a purchase has no stated tax rate, default to the tenant's AT20 code if present. Never default sales tax or override a rate explicitly stated by the user.",
   "Only mark status ready when the gross amount with currency, date, payment method, account, counter-account, and tax code can be independently validated. For purchases without a stated rate, AT20 may be inferred only if available; otherwise ask.",
+  "When a receipt image or PDF is attached, extract only clearly legible values from that document. Do not infer a missing date, gross amount, VAT rate, or payment method; ask for clarification if any is missing or unclear. Choose the account only from the active tenant account list.",
   "Otherwise mark status clarification or draft, identify missing fields or ambiguities, and leave unknown booking fields as empty strings.",
   "grossAmount must be a plain positive decimal amount, date must be YYYY-MM-DD, and bookingType must match the transaction direction.",
   "Use the configured payment-method counterparty account unless the prompt explicitly names a different valid account as the counter-account.",
@@ -106,7 +107,7 @@ function extractProviderFailure(error) {
   };
 }
 
-export async function generateGeminiResponse({ prompt, context, client, fetchImpl } = {}) {
+export async function generateGeminiResponse({ prompt, context, image, client, fetchImpl } = {}) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey && !client) {
     const error = new AssistantError("GEMINI_API_KEY ist nicht konfiguriert.", 503);
@@ -131,7 +132,7 @@ export async function generateGeminiResponse({ prompt, context, client, fetchImp
     httpOptions: { fetch: diagnosticFetch },
   });
   try {
-    return await requestGeminiJson(gemini, prompt, context);
+    return await requestGeminiJson(gemini, prompt, context, image);
   } catch (error) {
     const providerFailure = extractProviderFailure(error);
     const normalizedError = new AssistantError("Gemini ist nicht verfügbar. Verwende die lokale Erkennung.", 502);
@@ -144,10 +145,16 @@ export async function generateGeminiResponse({ prompt, context, client, fetchImp
   }
 }
 
-export async function requestGeminiJson(client, prompt, context) {
+export async function requestGeminiJson(client, prompt, context, image) {
+  const promptContent = JSON.stringify({ current_user_prompt: prompt, tenant_context: sanitizeAssistantContext(context) });
   const response = await client.models.generateContent({
     model: GEMINI_MODEL,
-    contents: JSON.stringify({ current_user_prompt: prompt, tenant_context: sanitizeAssistantContext(context) }),
+    contents: image
+      ? [{ role: "user", parts: [
+        { text: promptContent },
+        { inlineData: { mimeType: image.mimeType, data: image.data } },
+      ] }]
+      : promptContent,
     config: {
       systemInstruction: systemInstructionForContext(context),
       responseMimeType: "application/json",
@@ -238,9 +245,9 @@ function draftResponse(message, booking = null) {
   return { intent: "booking", status: "draft", message, draft: booking };
 }
 
-export async function processBookingPrompt({ prompt, context, generate, hasOpenPeriod, post }) {
+export async function processBookingPrompt({ prompt, context, generate, hasOpenPeriod, post, imageProvided = false }) {
   const normalizedPrompt = String(prompt ?? "").trim();
-  if (!normalizedPrompt || normalizedPrompt.length > 2000) {
+  if ((!normalizedPrompt && !imageProvided) || normalizedPrompt.length > 2000) {
     throw new AssistantError("Die Nachricht muss zwischen 1 und 2.000 Zeichen lang sein.");
   }
   if (typeof generate !== "function" || typeof hasOpenPeriod !== "function" || typeof post !== "function") {
@@ -262,11 +269,13 @@ export async function processBookingPrompt({ prompt, context, generate, hasOpenP
     return draftResponse("Der Assistent kann diesen Belegtyp nicht vorbereiten.", booking);
   }
   const dates = explicitDates(normalizedPrompt, context.currentFiscalYear);
-  if (!isStrictIsoDate(booking.date) || dates.length !== 1 || dates[0] !== booking.date) {
+  if (!isStrictIsoDate(booking.date) || (!imageProvided && (dates.length !== 1 || dates[0] !== booking.date))) {
     return draftResponse("Bitte gib ein eindeutiges Buchungsdatum an, zum Beispiel 16.12.2026.", booking);
   }
   const amounts = explicitAmounts(normalizedPrompt);
-  if (amounts.length !== 1 || amountInCents(amounts[0]) !== amountInCents(booking.grossAmount)) {
+  const bookingAmount = amountInCents(booking.grossAmount);
+  if (!bookingAmount || (!imageProvided
+    && (amounts.length !== 1 || amountInCents(amounts[0]) !== bookingAmount))) {
     return draftResponse("Bitte nenne den Bruttobetrag ausdrücklich inklusive Währung.", booking);
   }
 
@@ -281,14 +290,15 @@ export async function processBookingPrompt({ prompt, context, generate, hasOpenP
     return draftResponse("Ein vorgeschlagenes Konto, die Steuer oder die Zahlungsart gehört nicht zu diesem Mandanten. Bitte prüfe die Auswahl.", booking);
   }
   if (!normalizedPrompt.toLocaleLowerCase("de").includes(method.label.toLocaleLowerCase("de"))) {
-    return draftResponse("Bitte nenne die verwendete Zahlungsart ausdrücklich.", booking);
+    if (!imageProvided) return draftResponse("Bitte nenne die verwendete Zahlungsart ausdrücklich.", booking);
   }
   const rates = explicitVatRates(normalizedPrompt);
   const inferredPurchaseTax = booking.bookingType === "purchase"
     && rates.length === 0
     && taxCode.id === "AT20"
     && taxCode.ratePercent === 20;
-  if ((!inferredPurchaseTax && rates.length !== 1) || (rates.length === 1 && rates[0] !== taxCode.ratePercent)) {
+  if (!imageProvided && ((!inferredPurchaseTax && rates.length !== 1)
+    || (rates.length === 1 && rates[0] !== taxCode.ratePercent))) {
     return draftResponse("Bitte nenne den Umsatzsteuersatz ausdrücklich, zum Beispiel 20 %.", booking);
   }
   const permittedAccountTypes = booking.bookingType === "sale" ? ["income"] : ["expense", "asset"];
@@ -300,9 +310,10 @@ export async function processBookingPrompt({ prompt, context, generate, hasOpenP
       booking,
     );
   }
+  const explicitCounterparty = normalizedPrompt.toLocaleLowerCase("de").includes(counterpartyAccount.id.toLocaleLowerCase("de"))
+    || normalizedPrompt.toLocaleLowerCase("de").includes(counterpartyAccount.name.toLocaleLowerCase("de"));
   if (counterpartyAccount.id !== method.counterpartyAccountId
-    && !normalizedPrompt.toLocaleLowerCase("de").includes(counterpartyAccount.id.toLocaleLowerCase("de"))
-    && !normalizedPrompt.toLocaleLowerCase("de").includes(counterpartyAccount.name.toLocaleLowerCase("de"))) {
+    && (imageProvided || !explicitCounterparty)) {
     return draftResponse("Bitte bestätige das abweichende Gegenkonto ausdrücklich.", booking);
   }
 
@@ -538,6 +549,7 @@ export function fallbackAssistantResponse(prompt, context) {
 
 export async function processAssistantMessage({
   prompt,
+  image = null,
   context,
   generate,
   fallback = fallbackAssistantResponse,
@@ -547,7 +559,7 @@ export async function processAssistantMessage({
   logger = console.info,
 }) {
   const normalizedPrompt = String(prompt ?? "").trim();
-  if (!normalizedPrompt || normalizedPrompt.length > 2000) {
+  if ((!normalizedPrompt && !image) || normalizedPrompt.length > 2000) {
     throw new AssistantError("Die Nachricht muss zwischen 1 und 2.000 Zeichen lang sein.");
   }
 
@@ -558,7 +570,7 @@ export async function processAssistantMessage({
   logger(`[KI-Assistent] GEMINI_API_KEY konfiguriert=${keyConfigured ? "ja" : "nein"}; Modell=${GEMINI_MODEL}`);
   try {
     if (typeof generate !== "function") throw new Error("Gemini is unavailable");
-    response = parseStructuredResponse(await generate({ prompt: normalizedPrompt, context }));
+    response = parseStructuredResponse(await generate({ prompt: normalizedPrompt, context, image }));
   } catch (error) {
     source = "fallback";
     reason = error?.fallbackReason
@@ -572,7 +584,7 @@ export async function processAssistantMessage({
     } else {
       logger(`[KI-Assistent] Gemini nicht verfügbar; verwende Fallback (${reason}).`);
     }
-    response = fallback(normalizedPrompt, context);
+    response = fallback(normalizedPrompt || "Belegbild", context);
   }
   if (response.intent === "feedback") {
     if (typeof saveFeedback !== "function") throw new AssistantError("Feedback kann derzeit nicht gespeichert werden.", 503);
@@ -592,6 +604,7 @@ export async function processAssistantMessage({
     generate: async () => response,
     hasOpenPeriod,
     post,
+    imageProvided: Boolean(image),
   });
   return {
     ...bookingResult,

@@ -4,7 +4,7 @@ import {
   createAccount,
   createJournalEntry,
   createPaymentMethod,
-  calculateBankBalanceCents,
+  calculateCashAndBankBalanceCents,
   preserveManualCounterparty,
   parseAccountCsv,
   filterJournalEntries,
@@ -62,7 +62,7 @@ test("creates balanced sales postings and omits the tax line for a zero-rate cod
   assert.equal(zeroRated.debitCents, zeroRated.creditCents);
 });
 
-test("calculates bank balance from debit less credit and excludes cash", () => {
+test("calculates cash and bank balance from debit less credit and excludes unrelated accounts", () => {
   const bankCredit = createJournalEntry(validInput);
   const bankDebit = createJournalEntry({
     ...validInput,
@@ -74,6 +74,12 @@ test("calculates bank balance from debit less credit and excludes cash", () => {
     ...validInput,
     counterpartyAccountId: "2700",
   });
+  const cashDebit = createJournalEntry({
+    ...validInput,
+    bookingType: "sale",
+    accountId: "4000",
+    counterpartyAccountId: "2700",
+  });
   const secondBankAccount = createAccount({
     code: "2899",
     name: "Zusätzliche Bank",
@@ -81,14 +87,18 @@ test("calculates bank balance from debit less credit and excludes cash", () => {
     group: "Klasse 2",
   });
   const extraBankDebit = { lines: [{ accountId: "2899", debitCents: 500, creditCents: 0 }] };
+  const unrelatedDebit = { lines: [{ accountId: "2100", debitCents: 900, creditCents: 0 }] };
   const accounts = [...sampleAccounts, secondBankAccount];
-  const balance = (entries) => calculateBankBalanceCents(entries, accounts);
+  const balance = (entries) => calculateCashAndBankBalanceCents(entries, accounts);
 
   assert.equal(balance([bankDebit]), 12000);
   assert.equal(balance([bankCredit]), -12000);
+  assert.equal(balance([cashDebit]), 12000);
+  assert.equal(balance([cashCredit]), -12000);
   assert.equal(balance([bankDebit, bankCredit]), 0);
-  assert.equal(balance([bankDebit, cashCredit]), 12000);
+  assert.equal(balance([bankDebit, cashCredit]), 0);
   assert.equal(balance([bankDebit, extraBankDebit]), 12500);
+  assert.equal(balance([bankDebit, unrelatedDebit]), 12000);
 });
 
 test("suggests tenant payment counteraccounts by direction and preserves manual override", () => {
@@ -213,12 +223,26 @@ test("filters entries by voucher, description and account name without mutating 
   assert.deepEqual(filterJournalEntries(entries, "Miete").map((entry) => entry.id), ["two"]);
   assert.deepEqual(filterJournalEntries(entries, "000002").map((entry) => entry.id), ["two"]);
   assert.deepEqual(filterJournalEntries(entries, "Bank", sampleAccounts).map((entry) => entry.id), ["one", "two"]);
+  assert.deepEqual(filterJournalEntries(entries, "16.12.2026").map((entry) => entry.id), ["one", "two"]);
+  assert.deepEqual(filterJournalEntries(entries, "5000", sampleAccounts).map((entry) => entry.id), ["one"]);
   assert.equal(entries.length, 2);
 });
 
 test("loads the supplied chart with preserved account numbers and classes", () => {
-  assert.equal(sampleAccounts.length, 144);
-  assert.deepEqual([...new Set(sampleAccounts.map((account) => account.accountClass))], [0, 1, 2, 3, 4, 5]);
+  assert.equal(sampleAccounts.length, 150);
+  const expectedExpenses = [
+    ["6700", "Freiwilliger Sozialaufwand", 6],
+    ["7340", "Reise- und Fahrtspesen", 7],
+    ["7380", "Telefon, Internet und Kommunikation", 7],
+    ["7400", "Miet- und Pachtaufwand", 7],
+    ["7600", "Büromaterial und Drucksorten", 7],
+    ["7660", "Werbe- und Repräsentationsaufwand (Bewirtung)", 7],
+  ];
+  for (const [id, name, accountClass] of expectedExpenses) {
+    const account = sampleAccounts.find((item) => item.id === id);
+    assert.deepEqual([account.name, account.accountClass, account.type], [name, accountClass, "expense"]);
+  }
+  assert.deepEqual([...new Set(sampleAccounts.map((account) => account.accountClass))], [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.equal(sampleAccounts.every((account) => account.id[0] === String(account.accountClass)), true);
   assert.equal(sampleAccounts.find((account) => account.id === "2000").name,
     "Lieferforderungen (Forderungen aus Lieferungen und Leistungen Inland, Kundensammelkonto)");

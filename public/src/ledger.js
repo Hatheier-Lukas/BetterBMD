@@ -7,6 +7,8 @@ const accountTypesByClass = {
   3: "liability",
   4: "income",
   5: "expense",
+  6: "expense",
+  7: "expense",
 };
 const taxAccountCodes = new Set(["2500", "3500"]);
 
@@ -169,12 +171,12 @@ export function preserveManualCounterparty(currentAccountId, suggestedAccountId,
   return manuallySelected ? currentAccountId : suggestedAccountId;
 }
 
-export function calculateBankBalanceCents(entries, accounts) {
-  const bankAccountCodes = new Set(accounts
-    .filter((account) => account.type === "asset" && /^28\d{2}$/.test(account.id))
+export function calculateCashAndBankBalanceCents(entries, accounts) {
+  const cashAndBankAccountCodes = new Set(accounts
+    .filter((account) => account.type === "asset" && (account.id === "2700" || /^28\d{2}$/.test(account.id)))
     .map((account) => account.id));
   return entries.reduce((balance, entry) => balance + entry.lines.reduce((entryBalance, line) => {
-    if (!bankAccountCodes.has(line.accountId)) return entryBalance;
+    if (!cashAndBankAccountCodes.has(line.accountId)) return entryBalance;
     return entryBalance + line.debitCents - line.creditCents;
   }, 0), 0);
 }
@@ -330,11 +332,16 @@ export function filterJournalEntries(entries, query, availableAccounts = sampleA
   const normalizedQuery = String(query ?? "").trim().toLocaleLowerCase("de");
   if (!normalizedQuery) return [...entries];
   const accountNames = new Map(availableAccounts.map((account) => [account.id, account.name]));
-  return entries.filter((entry) => [
-    entry.date,
-    entry.voucherNumber,
-    entry.description,
-    entry.bookingType,
-    ...entry.lines.flatMap((line) => [line.accountId, line.accountName, accountNames.get(line.accountId)]),
-  ].some((value) => String(value ?? "").toLocaleLowerCase("de").includes(normalizedQuery)));
+  return entries.filter((entry) => {
+    const [year, month, day] = String(entry.date ?? "").split("-");
+    const localizedDate = year && month && day ? `${day}.${month}.${year}` : "";
+    return [
+      entry.date,
+      localizedDate,
+      entry.voucherNumber,
+      entry.description,
+      entry.bookingType,
+      ...entry.lines.flatMap((line) => [line.accountId, line.accountName, accountNames.get(line.accountId)]),
+    ].some((value) => String(value ?? "").toLocaleLowerCase("de").includes(normalizedQuery));
+  });
 }

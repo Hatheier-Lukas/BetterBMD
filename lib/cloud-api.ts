@@ -33,6 +33,7 @@ import {
 } from "@/lib/db/schema";
 
 const MAX_BODY_BYTES = 1024 * 1024;
+const cloudSampleAccounts = sampleAccounts.filter((account) => !["6700", "7340", "7380", "7400", "7600", "7660"].includes(account.id));
 const accountTypes = new Set(["asset", "liability", "income", "expense", "tax"]);
 type AppTransaction = NodePgTransaction<typeof schema, ExtractTablesWithRelations<typeof schema>>;
 
@@ -110,12 +111,12 @@ async function ensureTenantAccountSeed(tx: AppTransaction, tenantId: string) {
     eq(accounts.tenantId, tenantId),
     eq(accounts.isSample, 1),
   ));
-  if (Number(sampleCount.total) >= sampleAccounts.length) return;
+  if (Number(sampleCount.total) >= cloudSampleAccounts.length) return;
   const postedAccounts = await tx.select({ code: journalLines.accountCode })
     .from(journalLines).where(eq(journalLines.tenantId, tenantId));
   const postedCodes = new Set(postedAccounts.map((account) => account.code));
-  const safeCodes = sampleAccounts.filter((account) => !postedCodes.has(account.id)).map((account) => account.id);
-  await tx.insert(accounts).values(sampleAccounts.map((account) => ({
+  const safeCodes = cloudSampleAccounts.filter((account) => !postedCodes.has(account.id)).map((account) => account.id);
+  await tx.insert(accounts).values(cloudSampleAccounts.map((account) => ({
     tenantId,
     code: account.id,
     name: account.name,
@@ -267,7 +268,7 @@ async function createTenant(userId: string, name: string) {
       endsOn: `${year}-12-31`,
       status: "open",
     });
-    await tx.insert(accounts).values(sampleAccounts.map((account) => ({
+    await tx.insert(accounts).values(cloudSampleAccounts.map((account) => ({
       tenantId,
       code: account.id,
       name: account.name,

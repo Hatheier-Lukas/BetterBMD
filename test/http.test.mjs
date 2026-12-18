@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { openDatabase } from "../server/database.mjs";
 import { createHttpServer } from "../server/http.mjs";
 import { parseAccountCsv } from "../public/src/ledger.js";
+import { validateAssistantImage } from "../server/http.mjs";
 
 test("requires login, scopes tenant APIs and revokes a session on logout", async (context) => {
   const db = openDatabase(":memory:", "local@example.test");
@@ -12,8 +13,26 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
     loginEmail: "local@example.test",
     loginPassword: "a-strong-local-password",
     sessionSecret: "a-random-local-session-secret-that-is-long-enough",
-    assistantGenerate: async ({ prompt }) => prompt.includes("Verbesserung")
+    assistantGenerate: async ({ prompt, image }) => image
       ? {
+        intent: "booking",
+        status: "clarification",
+        message: "Das Steuerkennzeichen ist nicht sicher lesbar.",
+        missingFields: ["taxCodeId"],
+        ambiguities: [],
+        booking: {
+          date: "",
+          description: "",
+          bookingType: "purchase",
+          accountId: "",
+          counterpartyAccountId: "",
+          paymentMethodId: "",
+          taxCodeId: "",
+          grossAmount: "",
+        },
+      }
+      : prompt.includes("Verbesserung")
+        ? {
         intent: "feedback",
         status: "clarification",
         message: "Vorschlag erkannt.",
@@ -30,23 +49,23 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
           grossAmount: "",
         },
       }
-      : ({
-      intent: "booking",
-      status: "ready",
-      message: "Vorschlag geprüft.",
-      missingFields: [],
-      ambiguities: [],
-      booking: {
-        date: `${new Date().getFullYear()}-02-11`,
-        description: "Büromaterial",
-        bookingType: "purchase",
-        accountId: "5000",
-        counterpartyAccountId: "2800",
-        paymentMethodId: "bank",
-        taxCodeId: "AT20",
-        grossAmount: "12.50",
-      },
-    }),
+        : {
+          intent: "booking",
+          status: "ready",
+          message: "Vorschlag geprüft.",
+          missingFields: [],
+          ambiguities: [],
+          booking: {
+            date: `${new Date().getFullYear()}-02-11`,
+            description: "Büromaterial",
+            bookingType: "purchase",
+            accountId: "5000",
+            counterpartyAccountId: "2800",
+            paymentMethodId: "bank",
+            taxCodeId: "AT20",
+            grossAmount: "12.50",
+          },
+        },
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -77,7 +96,11 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
   const chartFile = await fetch(`${origin}/data/kontenplan-hak-at.json`);
   assert.equal(chartFile.status, 200);
   assert.match(chartFile.headers.get("content-type"), /application\/json/);
-  assert.equal((await chartFile.json()).length, 144);
+  assert.equal((await chartFile.json()).length, 150);
+  const responsiveCss = await (await fetch(`${origin}/styles.css`)).text();
+  assert.match(responsiveCss, /@media \(max-width: 768px\)/);
+  assert.match(responsiveCss, /\.app-shell\.is-menu-open \.sidebar/);
+  assert.match(indexHtml, /id="mobile-menu-toggle"/);
 
   const csrfLogin = await fetch(`${origin}/api/login`, {
     method: "POST",
@@ -147,6 +170,37 @@ test("requires login, scopes tenant APIs and revokes a session on logout", async
   assert.equal(assistantBooking.entry.voucherNumber, `${new Date().getFullYear()}-000002`);
   assert.equal(assistantBooking.booking.accountId, "5000");
   assert.equal(assistantBooking.booking.counterpartyAccountId, "2800");
+
+  const pdfData = Buffer.from("%PDF-1.7\n").toString("base64");
+  const imageAssistant = await fetch(`${origin}/api/ai/assistant?tenantId=${session.tenants[0].id}`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({
+      prompt: "",
+      image: { mimeType: "application/pdf", data: pdfData },
+    }),
+  });
+  assert.equal(imageAssistant.status, 200);
+  assert.equal((await imageAssistant.json()).status, "draft");
+  assert.deepEqual(validateAssistantImage({ mimeType: "application/pdf", data: pdfData }), {
+    mimeType: "application/pdf",
+    data: pdfData,
+  });
+  assert.throws(
+    () => validateAssistantImage({ mimeType: "image/png", data: pdfData }),
+    (error) => error.status === 415,
+  );
+  assert.throws(
+    () => validateAssistantImage({ mimeType: "application/pdf", data: "not-base64!" }),
+    (error) => error.status === 400,
+  );
+  assert.throws(
+    () => validateAssistantImage({
+      mimeType: "application/pdf",
+      data: Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64"),
+    }),
+    (error) => error.status === 413,
+  );
 
   const feedbackPost = await fetch(`${origin}/api/feedback?tenantId=${session.tenants[0].id}`, {
     method: "POST",
