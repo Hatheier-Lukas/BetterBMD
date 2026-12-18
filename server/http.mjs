@@ -29,6 +29,8 @@ import { AssistantError, generateGeminiResponse, processAssistantMessage } from 
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_ASSISTANT_BODY_BYTES = 14 * 1024 * 1024;
+const MAX_ASSISTANT_IMAGE_BYTES = 10 * 1024 * 1024;
 const loginAttempts = new Map();
 
 function json(response, status, value, headers = {}) {
@@ -48,17 +50,29 @@ function cookies(request) {
     .filter(([name, value]) => name && value));
 }
 
-function parseJson(request) {
+function parseJson(request, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
+    const declaredLength = Number(request.headers["content-length"] ?? 0);
+    if (declaredLength > maxBytes) {
+      reject(Object.assign(new Error("Anfrage ist zu groß."), { status: 413 }));
+      request.resume();
+      return;
+    }
     let body = "";
+    let receivedBytes = 0;
+    let exceeded = false;
     request.on("data", (chunk) => {
-      body += chunk;
-      if (Buffer.byteLength(body) > MAX_BODY_BYTES) {
+      if (exceeded) return;
+      receivedBytes += Buffer.byteLength(chunk);
+      if (receivedBytes > maxBytes) {
+        exceeded = true;
         reject(Object.assign(new Error("Anfrage ist zu groß."), { status: 413 }));
-        request.destroy();
+        return;
       }
+      body += chunk;
     });
     request.on("end", () => {
+      if (exceeded) return;
       try {
         resolve(JSON.parse(body || "{}"));
       } catch {
@@ -67,6 +81,41 @@ function parseJson(request) {
     });
     request.on("error", reject);
   });
+}
+
+export function validateAssistantImage(image) {
+  if (!image || typeof image !== "object" || Array.isArray(image)
+    || typeof image.mimeType !== "string" || typeof image.data !== "string") {
+    throw new AssistantError("Der Beleganhang ist ungültig.", 400);
+  }
+  const { mimeType, data } = image;
+  const maxEncodedLength = Math.ceil(MAX_ASSISTANT_IMAGE_BYTES / 3) * 4;
+  const paddingLength = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  const decodedSize = Math.floor(data.length / 4) * 3 - paddingLength;
+  if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+    throw new AssistantError("Der Beleganhang enthält ungültige Base64-Daten.", 400);
+  }
+  if (data.length > maxEncodedLength || decodedSize > MAX_ASSISTANT_IMAGE_BYTES) {
+    throw new AssistantError("Der Beleg darf höchstens 10 MiB groß sein.", 413);
+  }
+  const bytes = Buffer.from(data, "base64");
+  if (bytes.length > MAX_ASSISTANT_IMAGE_BYTES) {
+    throw new AssistantError("Der Beleg darf höchstens 10 MiB groß sein.", 413);
+  }
+  if (!bytes.length || bytes.toString("base64") !== data) {
+    throw new AssistantError("Der Beleganhang enthält ungültige Base64-Daten.", 400);
+  }
+  const signatures = [
+    { mimeType: "image/jpeg", valid: bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff },
+    { mimeType: "image/png", valid: bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+    { mimeType: "image/webp", valid: bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP" },
+    { mimeType: "application/pdf", valid: bytes.length >= 5 && bytes.toString("ascii", 0, 5) === "%PDF-" },
+  ];
+  const detected = signatures.find((signature) => signature.valid)?.mimeType;
+  if (!detected || mimeType !== detected) {
+    throw new AssistantError("Unterstützt werden gültige JPEG-, PNG-, WebP- und PDF-Belege.", 415);
+  }
+  return { mimeType: detected, data };
 }
 
 function requireSameOrigin(request) {
@@ -208,7 +257,11 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret,
         }
         if (request.method === "POST" && ["/api/ai/assistant", "/api/assistant"].includes(url.pathname)) {
           requireSameOrigin(request);
-          const body = await parseJson(request);
+          const body = await parseJson(request, MAX_ASSISTANT_BODY_BYTES);
+          const prompt = String(body.prompt ?? "").trim();
+          if (prompt.length > 2000) throw new AssistantError("Die Nachricht darf höchstens 2.000 Zeichen lang sein.");
+          const image = body.image === undefined || body.image === null ? undefined : validateAssistantImage(body.image);
+          if (!prompt && !image) throw new AssistantError("Schreibe eine Nachricht oder wähle einen Beleganhang aus.");
           const context = {
             accounts: listAccounts(db, tenantId),
             taxCodes: listTaxCodes(db, tenantId),
@@ -216,9 +269,10 @@ export function createHttpServer({ db, loginEmail, loginPassword, sessionSecret,
             currentFiscalYear: getCurrentFiscalYear(db, tenantId),
           };
           const result = await processAssistantMessage({
-            prompt: body.prompt,
+            prompt,
+            image,
             context,
-            generate: assistantGenerate,
+            generate: (input) => assistantGenerate({ ...input, image }),
             hasOpenPeriod: (date) => hasOpenFiscalPeriod(db, tenantId, date),
             post: (entry) => createPostedEntry(db, tenantId, user.id, entry),
             saveFeedback: (message) => saveFeedbackItem(db, tenantId, user.id, message),

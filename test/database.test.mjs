@@ -27,7 +27,7 @@ test("scopes postings by tenant, numbers vouchers and keeps posted data immutabl
   assert.equal(hasTenantAccess(db, userId, tenants[0].id), true);
   assert.equal(hasTenantAccess(db, userId, "tenant-not-a-member"), false);
   assert.equal(listPaymentMethods(db, tenants[0].id).length, 4);
-  assert.equal(listAccounts(db, tenants[0].id).length, 144);
+  assert.equal(listAccounts(db, tenants[0].id).length, 150);
   assert.equal(listAccounts(db, tenants[0].id).find((account) => account.id === "2800").name,
     "Bank (Guthaben bei Kreditinstituten)");
   const customAccount = insertAccount(db, tenants[0].id, {
@@ -116,7 +116,7 @@ test("clears only the requested tenant journal while preserving sequences and im
   assert.equal(listJournalEntries(db, secondTenant.id).length, 1);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM vouchers WHERE tenant_id = ?").get(firstTenant.id).count, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM fiscal_periods WHERE tenant_id = ?").get(firstTenant.id).count, 1);
-  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE tenant_id = ?").get(firstTenant.id).count, 144);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE tenant_id = ?").get(firstTenant.id).count, 150);
 
   const next = createPostedEntry(db, firstTenant.id, "local-user", booking);
   assert.match(next.voucherNumber, new RegExp(`^${new Date().getFullYear()}-000002$`));
@@ -164,6 +164,48 @@ test("deletes only unused accounts and reports all referenced accounts as confli
     });
   }
   assert.equal(listAccounts(db, firstTenant.id).some((account) => account.id === "5000"), true);
+});
+
+test("seeds standard expense accounts for existing tenants idempotently without overwriting custom accounts", (context) => {
+  const directory = mkdtempSync(join(tmpdir(), "betterbmd-expense-seed-"));
+  const databasePath = join(directory, "betterbmd.sqlite");
+  let db = openDatabase(databasePath, "local@example.test");
+  context.after(() => {
+    db?.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const tenantId = listTenants(db, "local-user")[0].id;
+  const expected = [
+    ["6700", "Freiwilliger Sozialaufwand"],
+    ["7340", "Reise- und Fahrtspesen"],
+    ["7380", "Telefon, Internet und Kommunikation"],
+    ["7400", "Miet- und Pachtaufwand"],
+    ["7600", "Büromaterial und Drucksorten"],
+    ["7660", "Werbe- und Repräsentationsaufwand (Bewirtung)"],
+  ];
+  let selectAccount = db.prepare(`
+    SELECT name, account_type AS type, account_class AS accountClass
+    FROM accounts WHERE tenant_id = ? AND code = ?
+  `);
+  for (const [code, name] of expected) {
+    assert.deepEqual({ ...selectAccount.get(tenantId, code) }, {
+      name,
+      type: "expense",
+      accountClass: Number(code[0]),
+    });
+  }
+
+  db.prepare("UPDATE accounts SET name = 'Mandanteneigenes Konto', is_sample = 0 WHERE tenant_id = ? AND code = '6700'")
+    .run(tenantId);
+  db.close();
+  db = openDatabase(databasePath, "local@example.test");
+  selectAccount = db.prepare(`
+    SELECT name, account_type AS type, account_class AS accountClass
+    FROM accounts WHERE tenant_id = ? AND code = ?
+  `);
+  assert.equal(selectAccount.get(tenantId, "6700").name, "Mandanteneigenes Konto");
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM accounts WHERE tenant_id = ? AND code IN ('6700','7340','7380','7400','7600','7660')")
+    .get(tenantId).count, 6);
 });
 
 test("migrates existing local tenant feedback into feedback_items", (context) => {

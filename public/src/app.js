@@ -1,5 +1,5 @@
 import {
-  calculateBankBalanceCents,
+  calculateCashAndBankBalanceCents,
   filterJournalEntries,
   parseAccountCsv,
   preserveManualCounterparty,
@@ -52,9 +52,10 @@ const state = {
   assistantBusy: false,
   feedbackEntries: null,
   feedbackError: "",
-  journalRequestId: 0,
   accountMessage: "",
   settingsMessage: "",
+  mobileMenuOpen: false,
+  selectedAssistantFile: null,
 };
 const submitAssistantPrompt = createAssistantSubmitter(loadTenantData);
 
@@ -181,7 +182,7 @@ function renderTable(entries, compact = false) {
 }
 
 function renderDashboard() {
-  const bankBalanceCents = calculateBankBalanceCents(state.entries, state.accounts);
+  const cashAndBankBalanceCents = calculateCashAndBankBalanceCents(state.entries, state.accounts);
   const newestEntry = sortedEntries()[0];
   const isNegative = bankBalanceCents < 0;
   pageContent.innerHTML = `
@@ -204,12 +205,8 @@ function renderDashboard() {
     </section>`;
 }
 
-async function renderJournal(restoreCursor = null) {
-  const requestId = ++state.journalRequestId;
-  const tenantQuery = `tenantId=${encodeURIComponent(state.tenantId)}&q=${encodeURIComponent(state.query)}`;
-  const { entries } = await apiRequest(`/api/journal?${tenantQuery}`);
-  if (state.page !== "journal" || requestId !== state.journalRequestId) return;
-  const filteredEntries = sortedEntries(entries);
+function renderJournal(restoreCursor = null) {
+  const filteredEntries = sortedEntries(filterJournalEntries(state.entries, state.query, state.accounts));
   pageContent.innerHTML = `
     <div class="page-heading">
       <div><span class="eyebrow">BUCHHALTUNG</span><h1>Journal</h1><p class="page-subtitle">Alle Buchungen für ${escapeHtml(activeTenant()?.name ?? "")}.</p></div>
@@ -223,7 +220,7 @@ async function renderJournal(restoreCursor = null) {
   search.addEventListener("input", () => {
     const cursor = search.selectionStart;
     state.query = search.value;
-    renderJournal(cursor).catch(showPageError);
+    renderJournal(cursor);
   });
   if (restoreCursor !== null) {
     search.focus();
@@ -261,11 +258,11 @@ function renderAccounts() {
       <p id="account-import-status" role="status" aria-live="polite"></p>
     </form>
     ${state.accountMessage ? `<p class="action-status" role="status">${escapeHtml(state.accountMessage)}</p>` : ""}
-    <div class="accounts-grid">${groups.length ? groups.map((group) => {
+    <div class="account-list-scroll"><div class="accounts-grid">${groups.length ? groups.map((group) => {
       const groupAccounts = visibleAccounts.filter((account) => account.group === group);
       return `<section class="account-group"><header class="account-group-header"><span class="account-group-icon" aria-hidden="true">▦</span><div><h2>${escapeHtml(group)}</h2><p>${groupAccounts.length} ${groupAccounts.length === 1 ? "Konto" : "Konten"}</p></div></header>
         ${groupAccounts.map((account) => `<div class="account-row"><span class="account-number">${escapeHtml(account.id)}</span><span class="account-name">${escapeHtml(account.name)}</span><span class="account-role-pill">${escapeHtml(accountRoleLabels[account.role] ?? "Allgemein")}</span><span class="account-type">${accountTypeLabels[account.type] ?? escapeHtml(account.type)}</span><button class="button button-danger-quiet account-delete-button" data-delete-account="${escapeHtml(account.id)}" data-account-name="${escapeHtml(account.name)}" type="button" aria-label="Konto ${escapeHtml(account.id)} löschen">Löschen</button></div>`).join("")}</section>`;
-    }).join("") : `<section class="panel table-empty"><strong>Keine Konten gefunden</strong>Ändere den Suchbegriff oder setze den Filter zurück.</section>`}</div>`;
+    }).join("") : `<section class="panel table-empty"><strong>Keine Konten gefunden</strong>Ändere den Suchbegriff oder setze den Filter zurück.</section>`}</div></div>`;
   const search = document.querySelector("#account-search");
   search.addEventListener("input", () => {
     const cursor = search.selectionStart;
@@ -386,8 +383,9 @@ function renderAssistant() {
       </div>
       <form class="assistant-form" data-assistant-form>
         <label class="sr-only" for="assistant-prompt">Nachricht an den KI-Assistenten</label>
-        <textarea id="assistant-prompt" name="prompt" rows="3" maxlength="2000" placeholder="z. B. Ich habe Büromaterial für 19,99 € am 16.12.2026 gekauft …" required></textarea>
-        <div class="assistant-form-footer"><small>Nur die aktuelle Nachricht und nötige Mandanten-Stammdaten werden verarbeitet.</small><button class="button button-primary" type="submit" ${state.assistantBusy ? "disabled" : ""}>${state.assistantBusy ? "Prüfe …" : "Senden"}</button></div>
+        <textarea id="assistant-prompt" name="prompt" rows="3" maxlength="2000" placeholder="Buchung beschreiben oder Beleg scannen …"></textarea>
+        ${!state.cloudMode ? `<div class="assistant-attachment"><label class="button button-secondary" for="assistant-file"><span aria-hidden="true">▧</span> Beleg scannen</label><input id="assistant-file" name="image" type="file" accept="image/*,application/pdf" capture="environment"><small>${escapeHtml(state.selectedAssistantFile?.name ?? "Foto oder PDF · max. 10 MB")}</small></div>` : ""}
+        <div class="assistant-form-footer"><small>Nur die Nachricht und nötige Mandanten-Stammdaten werden verarbeitet.</small><button class="button button-primary" type="submit" ${state.assistantBusy ? "disabled" : ""}>${state.assistantBusy ? "Prüfe …" : "Senden"}</button></div>
       </form>` : `
       <section class="assistant-feedback-panel">
         <p class="assistant-feedback-intro">Vorschläge werden separat und nur im aktiven Mandanten gespeichert. Feedback ansehen können Mandanten-Admins.</p>
@@ -416,6 +414,25 @@ function closeAssistant() {
   document.querySelector("[data-open-ai]")?.focus();
 }
 
+function readAssistantFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      const result = String(reader.result ?? "");
+      const separator = result.indexOf(",");
+      if (separator < 0) {
+        reject(new Error("Der Beleg konnte nicht gelesen werden."));
+        return;
+      }
+      const extensionMimeTypes = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", pdf: "application/pdf" };
+      const extension = file.name.split(".").pop()?.toLowerCase();
+      resolve({ mimeType: file.type || extensionMimeTypes[extension] || "", data: result.slice(separator + 1) });
+    });
+    reader.addEventListener("error", () => reject(new Error("Der Beleg konnte nicht gelesen werden.")));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function loadFeedbackItems() {
   const tenantId = state.tenantId;
   state.feedbackError = "";
@@ -438,9 +455,8 @@ function render() {
     assistant: "Assistent",
   }[state.page];
   document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("is-active", item.dataset.page === state.page));
-  if (state.page === "journal") renderJournal().catch(showPageError);
+  if (state.page === "journal") renderJournal();
   else {
-    state.journalRequestId += 1;
     if (state.page === "accounts") renderAccounts();
     else if (state.page === "settings") renderSettings();
     else renderDashboard();
@@ -454,8 +470,17 @@ function showPageError(error) {
 
 function setPage(page) {
   if (!["dashboard", "journal", "accounts", "settings"].includes(page)) return;
+  setMobileMenuOpen(false);
   state.page = page;
   render();
+}
+
+function setMobileMenuOpen(open) {
+  state.mobileMenuOpen = open;
+  appShell.classList.toggle("is-menu-open", open);
+  const toggle = document.querySelector("#mobile-menu-toggle");
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.setAttribute("aria-label", open ? "Navigation schließen" : "Navigation öffnen");
 }
 
 function populateAccountOptions() {
@@ -731,7 +756,16 @@ document.querySelector("#tenant-selector").addEventListener("change", async (eve
 });
 
 document.addEventListener("click", (event) => {
+  if (event.target.closest("#mobile-menu-toggle")) {
+    setMobileMenuOpen(!state.mobileMenuOpen);
+    return;
+  }
+  if (event.target.closest("[data-close-menu]")) {
+    setMobileMenuOpen(false);
+    return;
+  }
   if (event.target.closest("[data-open-ai]")) {
+    setMobileMenuOpen(false);
     openAssistant();
     return;
   }
@@ -889,12 +923,27 @@ assistantDrawerContent.addEventListener("submit", async (event) => {
   if (!form) return;
   event.preventDefault();
   const prompt = String(new FormData(form).get("prompt") ?? "").trim();
-  if (!prompt || state.assistantBusy) return;
-  state.assistantMessages.push({ role: "user", text: prompt });
+  const file = state.assistantMode === "booking" ? state.selectedAssistantFile : null;
+  if ((!prompt && !file) || state.assistantBusy) return;
+  if (file && file.size > 10 * 1024 * 1024) {
+    state.assistantMessages.push({ role: "assistant", text: "Der Beleg darf höchstens 10 MiB groß sein." });
+    renderAssistant();
+    return;
+  }
+  const fileExtension = file?.name.split(".").pop()?.toLowerCase();
+  const fileMimeType = file?.type || ({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", pdf: "application/pdf" })[fileExtension];
+  if (file && !["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(fileMimeType)) {
+    state.assistantMessages.push({ role: "assistant", text: "Unterstützt werden JPEG-, PNG-, WebP- und PDF-Belege." });
+    renderAssistant();
+    return;
+  }
+  state.assistantMessages.push({ role: "user", text: prompt || `Beleg angehängt: ${file.name}` });
   state.assistantBusy = true;
   renderAssistant();
   try {
-    const outcome = await submitAssistantPrompt(prompt, async (normalizedPrompt) => {
+    const image = file ? await readAssistantFile(file) : undefined;
+    const submitPrompt = prompt || "Bitte analysiere den angehängten Beleg.";
+    const outcome = await submitAssistantPrompt(submitPrompt, async (normalizedPrompt) => {
       if (state.assistantMode === "feedback") {
         await apiRequest(`/api/feedback?tenantId=${encodeURIComponent(state.tenantId)}`, {
           method: "POST",
@@ -903,10 +952,12 @@ assistantDrawerContent.addEventListener("submit", async (event) => {
         state.feedbackEntries = null;
         return { status: "feedback_saved", message: "Danke, dein Feedback wurde für diesen Mandanten gespeichert." };
       }
-      return apiRequest(`/api/ai/assistant?tenantId=${encodeURIComponent(state.tenantId)}`, {
+      const response = await apiRequest(`/api/ai/assistant?tenantId=${encodeURIComponent(state.tenantId)}`, {
         method: "POST",
-        body: JSON.stringify({ prompt: normalizedPrompt }),
+        body: JSON.stringify({ prompt: file ? prompt : normalizedPrompt, ...(image ? { image } : {}) }),
       });
+      if (response.status === "posted" || !file) state.selectedAssistantFile = null;
+      return response;
     });
     if (!outcome) return;
     const { result, refreshError } = outcome;
@@ -945,6 +996,14 @@ assistantDrawerContent.addEventListener("click", async (event) => {
     return;
   }
   if (event.target.closest("[data-load-feedback]")) await loadFeedbackItems();
+});
+
+assistantDrawerContent.addEventListener("change", (event) => {
+  if (event.target.matches("#assistant-file")) {
+    state.selectedAssistantFile = event.target.files?.[0] ?? null;
+    renderAssistant();
+    assistantDrawerContent.querySelector("#assistant-prompt")?.focus();
+  }
 });
 
 document.querySelectorAll("[data-command-page]").forEach((button) => {
