@@ -15,9 +15,23 @@ const commandDialog = document.querySelector("#command-dialog");
 const entryForm = document.querySelector("#entry-form");
 const assistantOverlay = document.querySelector("#assistant-overlay");
 const assistantDrawerContent = document.querySelector("#assistant-drawer-content");
-const currency = new Intl.NumberFormat("de-AT", { style: "currency", currency: "EUR" });
 const dateFormatter = new Intl.DateTimeFormat("de-AT", { day: "2-digit", month: "2-digit", year: "numeric" });
 const weekdayFormatter = new Intl.DateTimeFormat("de-AT", { weekday: "long" });
+const numberFormat = new Intl.NumberFormat("de-AT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function formatMoney(cents) {
+  const euros = cents / 100;
+  const formatted = numberFormat.format(Math.abs(euros));
+  const sign = euros < 0 ? "-" : "";
+  return `${sign}${formatted} €`;
+}
+
+function formatMoneyWithSign(cents) {
+  const euros = cents / 100;
+  const formatted = numberFormat.format(Math.abs(euros));
+  const sign = euros < 0 ? "-" : "+";
+  return `${sign}${formatted} €`;
+}
 const today = new Date();
 const state = {
   page: "dashboard",
@@ -49,10 +63,6 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[character]);
-}
-
-function formatMoney(cents) {
-  return currency.format(cents / 100);
 }
 
 function formatDate(date) {
@@ -137,16 +147,28 @@ function entryRows(entries) {
   return entries.map((entry) => {
     const debitAccounts = entry.lines.filter((line) => line.debitCents > 0);
     const creditAccounts = entry.lines.filter((line) => line.creditCents > 0);
+    const debitHtml = debitAccounts.map((line) => {
+      const label = `${escapeHtml(line.accountId)} · ${escapeHtml(line.accountName)}`;
+      return `<span class="account-line" title="${escapeHtml(label)}">${label}</span>`;
+    }).join("");
+    const creditHtml = creditAccounts.map((line) => {
+      const label = `${escapeHtml(line.accountId)} · ${escapeHtml(line.accountName)}`;
+      return `<span class="account-line" title="${escapeHtml(label)}">${label}</span>`;
+    }).join("");
     return `
-      <tr>
+        <tr data-entry-id="${escapeHtml(entry.id)}">
         <td class="voucher-cell">${escapeHtml(entry.voucherNumber)}</td>
         <td>${entry.bookingSymbol ? `<span class="booking-symbol">${escapeHtml(entry.bookingSymbol)}</span>` : "—"}</td>
         <td>${formatDate(entry.date)}</td>
         <td class="entry-description">${escapeHtml(entry.description)}</td>
-        <td class="account-cell">${debitAccounts.map((line) => `${escapeHtml(line.accountId)} · ${escapeHtml(line.accountName)}`).join("<br>")}</td>
-        <td class="account-cell">${creditAccounts.map((line) => `${escapeHtml(line.accountId)} · ${escapeHtml(line.accountName)}`).join("<br>")}</td>
+        <td class="account-cell">${debitHtml}</td>
+        <td class="account-cell">${creditHtml}</td>
         <td class="amount-cell">${formatMoney(entry.grossCents)}</td>
         <td><span class="status-pill">Gebucht</span></td>
+          <td class="actions-cell">
+            <button class="icon-button edit-entry" data-entry-id="${escapeHtml(entry.id)}" type="button" aria-label="Bearbeiten" title="Bearbeiten">✎</button>
+            <button class="icon-button delete-entry" data-entry-id="${escapeHtml(entry.id)}" type="button" aria-label="Löschen" title="Löschen">🗑</button>
+          </td>
       </tr>`;
   }).join("");
 }
@@ -154,7 +176,7 @@ function entryRows(entries) {
 function renderTable(entries, compact = false) {
   const visibleEntries = sortedEntries(entries);
   return `<div class="table-wrap"><table>
-    <thead><tr><th>BELEG-NR.</th><th>SYMBOL</th><th>DATUM</th><th>BUCHUNGSTEXT</th><th>SOLL</th><th>HABEN</th><th class="amount-cell">BRUTTO</th><th>STATUS</th></tr></thead>
+    <thead><tr><th>BELEG-NR.</th><th>SYMBOL</th><th>DATUM</th><th>BUCHUNGSTEXT</th><th>SOLL</th><th>HABEN</th><th class="amount-cell">BRUTTO</th><th>STATUS</th><th class="actions-cell">AKTIONEN</th></tr></thead>
     <tbody>${entryRows(compact ? visibleEntries.slice(0, 5) : visibleEntries)}</tbody>
   </table></div>`;
 }
@@ -162,6 +184,7 @@ function renderTable(entries, compact = false) {
 function renderDashboard() {
   const cashAndBankBalanceCents = calculateCashAndBankBalanceCents(state.entries, state.accounts);
   const newestEntry = sortedEntries()[0];
+  const isNegative = bankBalanceCents < 0;
   pageContent.innerHTML = `
     <div class="page-heading">
       <div><span class="eyebrow">${weekdayFormatter.format(today).toLocaleUpperCase("de-AT")}, ${dateFormatter.format(today)}</span><h1>Buchhaltung im Überblick <span aria-hidden="true">✦</span></h1><p class="page-subtitle">Deine Belege und Journal-Einträge für ${escapeHtml(activeTenant()?.name ?? "")}.</p></div>
@@ -169,7 +192,11 @@ function renderDashboard() {
     </div>
     <div class="metric-grid">
       <article class="metric-card"><div class="metric-top"><span>Buchungen</span><span class="metric-icon" aria-hidden="true">▤</span></div><p class="metric-value">${state.entries.length}</p><p class="metric-detail">Einträge im Journal</p></article>
-      <article class="metric-card"><div class="metric-top"><span>Kassa &amp; Bank</span><span class="metric-icon" aria-hidden="true">↗</span></div><p class="metric-value">${formatMoney(cashAndBankBalanceCents)}</p><p class="metric-detail">Kontostand · Kassa 2700 + Bankkonten 2800–2899</p></article>
+      <article class="metric-card ${isNegative ? "metric-card-negative" : ""}">
+        <div class="metric-top"><span>Bankguthaben</span><span class="metric-icon" aria-hidden="true">${isNegative ? "↘" : "↗"}</span></div>
+        <p class="metric-value">${formatMoney(bankBalanceCents)}</p>
+        <p class="metric-detail">Kontostand · Bankkonten 2800–2899</p>
+      </article>
       <article class="metric-card"><div class="metric-top"><span>Letzter Beleg</span><span class="metric-icon" aria-hidden="true">◷</span></div><p class="metric-value">${newestEntry ? formatDate(newestEntry.date) : "—"}</p><p class="metric-detail">${newestEntry ? escapeHtml(newestEntry.description) : "Noch keine Buchungen erfasst"}</p></article>
     </div>
     <section class="panel">
@@ -579,12 +606,53 @@ function moveAccountPickerHighlight(input, direction) {
   options[next].scrollIntoView({ block: "nearest" });
 }
 
-function openEntryDialog() {
+function openEntryDialog(entryToEdit = null) {
   document.querySelector("#form-error").textContent = "";
   entryForm.reset();
   state.counterpartyManuallySelected = false;
-  const now = new Date();
-  document.querySelector("#entry-date").value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  entryForm.dataset.editId = "";
+  document.querySelector("#entry-title").textContent = "Neue Buchung";
+  document.querySelector(".dialog-footer .button-primary").textContent = "Beleg buchen ";
+  document.querySelector(".dialog-footer .button-primary").insertAdjacentHTML("beforeend", '<span aria-hidden="true">↗</span>');
+
+  if (entryToEdit) {
+    entryForm.dataset.editId = entryToEdit.id;
+    document.querySelector("#entry-title").textContent = "Buchung bearbeiten";
+    document.querySelector(".dialog-footer .button-primary").textContent = "Änderungen speichern ";
+    document.querySelector(".dialog-footer .button-primary").insertAdjacentHTML("beforeend", '<span aria-hidden="true">↗</span>');
+    document.querySelector("#entry-date").value = entryToEdit.date;
+    document.querySelector("#entry-description").value = entryToEdit.description;
+    document.querySelector("#entry-type").value = entryToEdit.bookingType;
+    document.querySelector("#entry-tax-code").value = entryToEdit.taxCodeId;
+    document.querySelector("#entry-payment-method").value = entryToEdit.paymentMethodId;
+    document.querySelector("#entry-booking-symbol").value = entryToEdit.bookingSymbol;
+
+    // Extract account and counterparty from lines
+    const debitLines = entryToEdit.lines.filter((line) => line.debitCents > 0);
+    const creditLines = entryToEdit.lines.filter((line) => line.creditCents > 0);
+    let accountLine, counterpartyLine;
+    if (entryToEdit.bookingType === "purchase") {
+      // Purchase: debit = expense account, credit = payment account
+      accountLine = debitLines[0];
+      counterpartyLine = creditLines[creditLines.length - 1];
+    } else {
+      // Sale: debit = payment account, credit = income account
+      accountLine = creditLines[creditLines.length - 1];
+      counterpartyLine = debitLines[0];
+    }
+    if (accountLine) {
+      document.querySelector("#entry-account").value = accountLine.accountId;
+      document.querySelector("#entry-account-input").value = `${accountLine.accountId} · ${accountLine.accountName}`;
+    }
+    if (counterpartyLine) {
+      document.querySelector("#entry-counterparty").value = counterpartyLine.accountId;
+      document.querySelector("#entry-counterparty-input").value = `${counterpartyLine.accountId} · ${counterpartyLine.accountName}`;
+    }
+    state.counterpartyManuallySelected = true;
+  } else {
+    const now = new Date();
+    document.querySelector("#entry-date").value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
   populateAccountOptions();
   populateTaxOptions();
   applyAccountSelectionSuggestion();
@@ -785,6 +853,33 @@ pageContent.addEventListener("submit", async (event) => {
 });
 
 pageContent.addEventListener("click", async (event) => {
+  const editEntryButton = event.target.closest(".edit-entry");
+  if (editEntryButton) {
+    const entryId = editEntryButton.dataset.entryId;
+    const entry = state.entries.find((e) => e.id === entryId);
+    if (entry) {
+      openEntryDialog(entry);
+    }
+    return;
+  }
+  const deleteEntryButton = event.target.closest(".delete-entry");
+  if (deleteEntryButton) {
+    const entryId = deleteEntryButton.dataset.entryId;
+    const entry = state.entries.find((e) => e.id === entryId);
+    if (!entry) return;
+    if (!window.confirm(`Buchung ${entry.voucherNumber} · ${entry.description} wirklich löschen?`)) return;
+    deleteEntryButton.disabled = true;
+    try {
+      await apiRequest(`/api/journal/${encodeURIComponent(entryId)}?tenantId=${encodeURIComponent(state.tenantId)}`, {
+        method: "DELETE",
+      });
+      await loadTenantData();
+    } catch (error) {
+      alert(error.message);
+      deleteEntryButton.disabled = false;
+    }
+    return;
+  }
   const deleteAccountButton = event.target.closest("[data-delete-account]");
   if (deleteAccountButton) {
     const accountCode = deleteAccountButton.dataset.deleteAccount;
@@ -1018,11 +1113,13 @@ entryForm.addEventListener("submit", async (event) => {
     document.querySelector("#form-error").textContent = "Bitte wähle beide Konten aus der Kontenliste.";
     return;
   }
+  const editId = entryForm.dataset.editId;
+  const method = editId ? "PUT" : "POST";
+  const url = editId
+    ? `/api/journal/${encodeURIComponent(editId)}?tenantId=${encodeURIComponent(state.tenantId)}`
+    : `/api/entries?tenantId=${encodeURIComponent(state.tenantId)}`;
   try {
-    await apiRequest(`/api/entries?tenantId=${encodeURIComponent(state.tenantId)}`, {
-      method: "POST",
-      body: JSON.stringify(formData),
-    });
+    await apiRequest(url, { method, body: JSON.stringify(formData) });
     entryDialog.close();
     state.query = "";
     state.page = "journal";
